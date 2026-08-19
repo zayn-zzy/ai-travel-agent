@@ -31,7 +31,7 @@ separately when validating a production bundle.
 
 ## Continuous integration
 
-The frontend workflow runs on every pull request, on pushes to `main`, and on
+The frontend workflow runs on every pull request, on pushes to `master`, and on
 manual dispatch. Running it unconditionally ensures a required check is always
 reported. It installs from the committed lockfile, then runs lint, strict type
 checking, and tests through the same `pnpm ci:frontend` gate used locally. The
