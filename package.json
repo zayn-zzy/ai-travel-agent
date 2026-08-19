@@ -1,0 +1,22 @@
+{
+  "name": "ai-travel-agent",
+  "version": "0.0.0",
+  "private": true,
+  "description": "AI Travel Planner monorepo",
+  "packageManager": "pnpm@10.17.1",
+  "engines": {
+    "node": ">=24 <27",
+    "pnpm": ">=10 <11"
+  },
+  "scripts": {
+    "build": "pnpm --recursive --if-present build",
+    "check": "pnpm structure && pnpm lint && pnpm typecheck && pnpm test && pnpm build",
+    "ci:frontend": "pnpm --filter @ai-travel/web run check:ci",
+    "clean": "pnpm --recursive --if-present clean",
+    "dev:web": "pnpm --filter @ai-travel/web dev",
+    "lint": "pnpm --recursive --if-present lint",
+    "structure": "bash scripts/check-structure.sh",
+    "test": "pnpm --recursive --if-present test",
+    "typecheck": "pnpm --recursive --if-present typecheck"
+  }
+}

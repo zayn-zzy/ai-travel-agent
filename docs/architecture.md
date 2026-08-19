@@ -1,0 +1,406 @@
+# AI Travel Planner 系统架构设计
+
+> 状态：Draft v1  
+> 范围：产品与技术设计，不包含业务代码  
+> 技术栈：Next.js + TypeScript + Tailwind CSS / FastAPI + Python / OpenAI Agents SDK / PostgreSQL
+
+## 1. 产品目标与范围
+
+AI Travel Planner 是一个 Web 智能旅行规划平台。用户提交目的地、日期、预算、人数、兴趣偏好和特殊要求后，系统检索可信的地点与天气信息，生成按天组织、路线合理、预算可解释的行程，并支持基于自然语言反馈局部或整体重规划。
+
+### 1.1 核心用户旅程
+
+1. 用户创建旅行需求并确认结构化约束。
+2. 系统搜索候选景点、餐饮、住宿区域与必要的地点信息。
+3. 系统获取旅行日期对应的天气预报；日期过远时使用气候常模并明确标注。
+4. 系统生成日程、交通衔接、时间窗口和预算明细。
+5. 用户查看地图、每日计划、费用与信息来源。
+6. 用户提出反馈，例如“第二天少走路”“增加亲子项目”或“预算降低 20%”。
+7. 系统保留未受影响且用户锁定的项目，生成新版本并说明变化。
+
+### 1.2 MVP 范围
+
+- 单城市或相邻城市的一次旅行，按自然日规划。
+- 匿名草稿与注册用户持久化；首版可先实现注册用户。
+- 兴趣、节奏、无障碍、饮食、儿童/老人等约束。
+- 景点与地点检索、天气、地理编码、路线时间估算。
+- 行程生成、预算估算、冲突检查和反馈重规划。
+- 行程版本、来源引用、状态与错误恢复。
+
+### 1.3 暂不纳入 MVP
+
+- 自动购买机票、酒店、门票或代用户付款。
+- 实时库存/价格保证、签证或医疗结论。
+- 多人实时协同编辑、供应商结算、复杂多国税费。
+- 完整离线导航。可先提供跳转第三方地图。
+
+### 1.4 非功能需求
+
+- **可信性**：外部事实必须记录来源、查询时间与新鲜度；不允许模型虚构营业时间或价格。
+- **可解释性**：展示预算假设、路线依据、警告与版本差异。
+- **性能**：普通读 API P95 < 500 ms（不含第三方）；生成任务尽早返回任务 ID，并通过 SSE 推送进度。
+- **可靠性**：外部工具有超时、重试、熔断、缓存与降级；生成操作幂等。
+- **安全与隐私**：最小化个人数据；密钥只在服务端；日志脱敏；行级所有权校验。
+- **可观测性**：贯穿 Web、API、Agent 和外部工具的 trace ID；记录延迟、token、成本、成功率与工具错误。
+- **可维护性**：领域逻辑不依赖框架；第三方供应商通过 adapter 替换。
+- **国际化**：内部使用 UTC，地点保存 IANA 时区；金额保存币种与最小货币单位；文本支持 locale。
+
+## 2. 关键设计决策
+
+### 2.1 架构形态：模块化单体优先
+
+初期采用一个 FastAPI 部署单元，内部按领域模块隔离；异步 worker 与 API 可使用同一代码库、不同进程。这样减少分布式系统成本，同时让 Agent 编排、地点、预算、路线和行程模块具有明确接口。负载或团队规模增长后，可沿任务队列和 provider 接口拆分独立服务。
+
+### 2.2 AI 与确定性逻辑分工
+
+- LLM 负责需求理解、候选方案权衡、自然语言说明和反馈意图识别。
+- 应用代码负责日期计算、权限、金额运算、路线矩阵、开放时间冲突、配额和 schema 校验。
+- Agent 只能通过受控工具访问外部数据，输出必须通过 Pydantic schema 验证。
+- 最终发布前执行确定性校验；失败时允许限定次数的修复循环，不能静默发布不合法行程。
+
+### 2.3 异步生成与版本化
+
+规划可能包含多个慢速外部调用，因此 `POST /plans` 只创建资源和生成任务，返回 `202 Accepted`。客户端通过 SSE 获取阶段进度。每次生成或重规划产生不可变 `plan_version`；当前版本由计划记录指向，便于比较、回滚和审计。
+
+## 3. 系统上下文与组件
+
+```mermaid
+flowchart LR
+    U[用户浏览器] --> W[Next.js Web]
+    W -->|REST / SSE| A[FastAPI API]
+    A --> DB[(PostgreSQL + PostGIS)]
+    A --> Q[(Redis: Queue/Cache)]
+    Q --> WK[Planning Worker]
+    WK --> AG[OpenAI Agents SDK]
+    AG --> POI[Places Provider]
+    AG --> WX[Weather Provider]
+    AG --> GEO[Geocoding/Routes Provider]
+    AG --> DB
+    A --> OBS[Logs / Metrics / Traces]
+    WK --> OBS
+```
+
+Redis 是建议的基础设施补充，用于任务队列、短期缓存和限流，不作为事实数据源。若首个原型必须极简，可用 PostgreSQL job table 替代队列，但 worker 接口保持不变。
+
+### 3.1 前端
+
+- App Router 页面、Server Components 与 Client Components 按交互边界拆分。
+- 表单负责即时校验与需求确认；行程编辑器展示天/时间段、地图、预算和警告。
+- API client 由 OpenAPI 生成类型，避免手写契约漂移。
+- SSE 消费生成进度；网络恢复后使用任务状态 API 补偿。
+
+### 3.2 API 应用
+
+- `auth`：身份和授权边界。
+- `trips`：原始需求、参与者与约束。
+- `plans`：计划生命周期、版本、日程与反馈。
+- `catalog`：标准化地点、来源与缓存。
+- `routing`：地理编码、距离矩阵与路线优化接口。
+- `budgeting`：费用估算、币种和预算规则。
+- `agent`：工作流编排、工具注册、guardrail 与结构化输出。
+- `jobs`：异步状态、重试与事件发布。
+
+### 3.3 外部供应商适配层
+
+定义 `PlacesProvider`、`WeatherProvider`、`GeocodingProvider`、`RoutingProvider` 和 `CurrencyProvider` 协议。领域层只接触标准 DTO。供应商响应以有限期限缓存，并保存 provider、外部 ID、获取时间和许可要求。具体供应商在实现阶段按覆盖地区、成本、限额和许可选择。
+
+## 4. 建议目录结构
+
+```text
+ai-travel-agent/
+├── README.md
+├── .env.example
+├── compose.yaml
+├── Makefile
+├── docs/
+│   ├── architecture.md
+│   ├── development-plan.md
+│   ├── adr/
+│   └── api/
+├── apps/
+│   └── web/
+│       ├── app/
+│       │   ├── (auth)/
+│       │   ├── trips/
+│       │   └── plans/[planId]/
+│       ├── components/
+│       │   ├── forms/
+│       │   ├── itinerary/
+│       │   ├── map/
+│       │   └── ui/
+│       ├── features/
+│       ├── lib/
+│       │   ├── api/
+│       │   ├── validation/
+│       │   └── telemetry/
+│       ├── public/
+│       └── tests/
+├── services/
+│   └── api/
+│       ├── pyproject.toml
+│       ├── alembic.ini
+│       ├── migrations/
+│       ├── src/travel_planner/
+│       │   ├── main.py
+│       │   ├── core/          # 配置、安全、异常、日志
+│       │   ├── api/           # 路由、依赖、API schema
+│       │   ├── domains/
+│       │   │   ├── trips/
+│       │   │   ├── plans/
+│       │   │   ├── places/
+│       │   │   ├── routing/
+│       │   │   └── budgeting/
+│       │   ├── agents/
+│       │   │   ├── orchestrator.py
+│       │   │   ├── specialists/
+│       │   │   ├── tools/
+│       │   │   ├── guardrails/
+│       │   │   └── schemas/
+│       │   ├── providers/     # 外部 API adapters
+│       │   ├── persistence/   # ORM、repositories、unit of work
+│       │   ├── jobs/
+│       │   └── observability/
+│       └── tests/
+│           ├── unit/
+│           ├── integration/
+│           ├── contract/
+│           └── evals/
+├── packages/
+│   ├── api-client/            # 从 OpenAPI 生成
+│   ├── shared-config/
+│   └── ui/                    # 可选的共享 UI
+└── infra/
+    ├── docker/
+    └── terraform/             # 上云阶段再启用
+```
+
+该目录已经按 ADR-0001 落地为独立项目根 `ai-travel-agent/`。T002 建立了图中的应用、服务、共享包、基础设施和文档边界；尚未到达对应任务的目录继续保留为空实现或占位说明。
+
+## 5. 核心领域模型
+
+所有主键建议使用 UUID；所有表包含 `created_at`、`updated_at`，需要并发编辑的聚合包含 `revision`。金额使用整数最小单位（如分）与 ISO 4217 币种，禁止浮点金额。
+
+### 5.1 实体与关系
+
+```mermaid
+erDiagram
+    USER ||--o{ TRIP : owns
+    TRIP ||--o{ TRIP_PARTICIPANT : has
+    TRIP ||--o{ TRIP_PREFERENCE : has
+    TRIP ||--o{ PLAN : produces
+    PLAN ||--o{ PLAN_VERSION : versions
+    PLAN_VERSION ||--o{ ITINERARY_DAY : contains
+    ITINERARY_DAY ||--o{ ITINERARY_ITEM : schedules
+    ITINERARY_ITEM }o--|| PLACE : references
+    PLAN_VERSION ||--o{ COST_ITEM : estimates
+    PLAN ||--o{ FEEDBACK : receives
+    PLAN_VERSION ||--o{ SOURCE_CITATION : cites
+    PLAN ||--o{ PLANNING_JOB : runs
+```
+
+### 5.2 模型定义
+
+| 模型 | 关键字段 | 说明 |
+|---|---|---|
+| `User` | `id`, `email`, `display_name`, `locale`, `home_currency` | 用户资料；认证凭据尽量交给身份供应商 |
+| `Trip` | `id`, `owner_id`, `title`, `destination_text`, `destination_place_id`, `start_date`, `end_date`, `budget_minor`, `currency`, `party_size`, `status`, `timezone`, `current_plan_id` | 用户需求聚合根；日期是目的地本地日期 |
+| `TripParticipant` | `trip_id`, `age_group`, `mobility_profile`, `count` | 支持儿童、老人和行动限制，不保存不必要身份信息 |
+| `TripPreference` | `trip_id`, `category`, `value`, `weight`, `hard_constraint` | 兴趣与约束；区分硬约束和软偏好 |
+| `Plan` | `id`, `trip_id`, `status`, `current_version_id` | 一套可反复修订的计划 |
+| `PlanVersion` | `id`, `plan_id`, `version_no`, `based_on_version_id`, `trigger`, `summary`, `assumptions_json`, `validation_status`, `total_cost_minor` | 不可变快照；trigger 为 initial/feedback/manual |
+| `ItineraryDay` | `id`, `version_id`, `local_date`, `theme`, `start_place_id`, `notes`, `ordinal` | 每日容器 |
+| `ItineraryItem` | `id`, `day_id`, `place_id`, `kind`, `start_at`, `end_at`, `duration_minutes`, `transport_mode`, `travel_minutes`, `sequence`, `locked`, `status`, `notes` | 活动、餐饮、交通、休息等；时间为带时区时间戳 |
+| `Place` | `id`, `canonical_name`, `address`, `location`, `timezone`, `categories`, `provider_refs_json`, `opening_hours_json`, `price_level`, `last_verified_at` | 标准地点；`location` 使用 PostGIS geography(Point) |
+| `CostItem` | `id`, `version_id`, `day_id`, `itinerary_item_id`, `category`, `amount_minor`, `currency`, `confidence`, `pricing_basis`, `source_id` | 逐项预算及估价依据 |
+| `Feedback` | `id`, `plan_id`, `base_version_id`, `user_id`, `message`, `structured_changes_json`, `status` | 原始反馈和解析后的变更意图 |
+| `SourceCitation` | `id`, `version_id`, `entity_type`, `entity_id`, `provider`, `source_url`, `retrieved_at`, `expires_at`, `snapshot_hash` | 将事实绑定到来源 |
+| `PlanningJob` | `id`, `plan_id`, `requested_by`, `type`, `status`, `stage`, `progress`, `idempotency_key`, `error_code`, `trace_id`, `started_at`, `finished_at` | 生成/重规划任务 |
+| `AgentRun` | `id`, `job_id`, `agent_name`, `model`, `input_hash`, `output_json`, `token_usage_json`, `cost_minor`, `status`, `trace_id` | AI 审计，不默认保存完整敏感 prompt |
+
+### 5.3 状态与约束
+
+- `Trip.status`: `draft | ready | archived`。
+- `Plan.status`: `queued | generating | ready | failed | archived`。
+- `PlanningJob.status`: `queued | running | succeeded | failed | cancelled`。
+- `start_date <= end_date`，MVP 限制最大旅行天数和人数，限制由配置管理。
+- `current_version_id` 必须属于同一计划；版本号在计划内唯一。
+- 同一天项目顺序唯一；确定性验证器检测时间重叠、跨日、营业时间、交通缓冲和硬约束。
+- 删除用户时优先软删除与异步隐私清理；审计数据按留存策略匿名化。
+
+## 6. API 设计
+
+### 6.1 通用约定
+
+- 基础路径 `/api/v1`，JSON 使用 `snake_case`；时间采用 ISO 8601，日期采用 `YYYY-MM-DD`。
+- Bearer token 认证；所有资源查询必须校验所有权或共享权限。
+- 创建/重规划接受 `Idempotency-Key`；更新接受 `If-Match`/revision 防止覆盖。
+- 错误遵循 RFC 9457 Problem Details，包含 `type`, `title`, `status`, `detail`, `code`, `trace_id`, `errors`。
+- 列表使用 cursor pagination；OpenAPI 是前后端契约来源。
+
+### 6.2 端点
+
+| 方法与路径 | 用途 | 主要响应 |
+|---|---|---|
+| `POST /auth/session` | 建立会话（若不使用托管认证） | `200` session |
+| `POST /trips` | 创建并校验旅行需求 | `201` trip |
+| `GET /trips` | 获取用户旅行列表 | `200` page |
+| `GET /trips/{trip_id}` | 获取需求与当前计划摘要 | `200` trip |
+| `PATCH /trips/{trip_id}` | 修改尚未锁定的需求 | `200` trip |
+| `DELETE /trips/{trip_id}` | 归档旅行 | `204` |
+| `POST /trips/{trip_id}/plans` | 启动首次规划 | `202` plan + job |
+| `GET /plans/{plan_id}` | 获取当前版本摘要 | `200` plan |
+| `GET /plans/{plan_id}/versions` | 获取版本列表 | `200` page |
+| `GET /plans/{plan_id}/versions/{version_no}` | 获取完整日程、预算、来源与警告 | `200` version |
+| `POST /plans/{plan_id}/feedback` | 提交反馈并启动重规划 | `202` feedback + job |
+| `POST /plans/{plan_id}/versions/{version_no}/activate` | 回滚/激活历史版本 | `200` plan |
+| `PATCH /plans/{plan_id}/items/{item_id}` | 锁定、解锁或小范围人工调整 | `200` new version/job，具体由操作决定 |
+| `GET /jobs/{job_id}` | 查询任务状态与可恢复错误 | `200` job |
+| `GET /jobs/{job_id}/events` | SSE 进度流 | `200 text/event-stream` |
+| `POST /jobs/{job_id}/cancel` | 尽力取消任务 | `202` job |
+| `GET /places/search?q=&near=` | 前端地点联想/确认 | `200` standardized places |
+| `GET /places/{place_id}` | 地点详情、来源与新鲜度 | `200` place |
+
+### 6.3 关键请求示例
+
+```json
+{
+  "destination": "京都，日本",
+  "start_date": "2026-10-10",
+  "end_date": "2026-10-13",
+  "budget": { "amount_minor": 300000, "currency": "JPY" },
+  "party": [{ "age_group": "adult", "count": 2 }],
+  "preferences": [
+    { "category": "culture", "value": "temples", "weight": 0.9, "hard_constraint": false },
+    { "category": "diet", "value": "vegetarian", "weight": 1.0, "hard_constraint": true }
+  ],
+  "pace": "moderate",
+  "special_requirements": "避免清晨出发"
+}
+```
+
+响应不直接等待 LLM：
+
+```json
+{
+  "plan_id": "uuid",
+  "job_id": "uuid",
+  "status": "queued",
+  "events_url": "/api/v1/jobs/uuid/events"
+}
+```
+
+SSE 事件使用 `job.started`、`job.stage_changed`、`job.progress`、`job.completed`、`job.failed`；事件包含单调递增 ID，客户端可使用 `Last-Event-ID` 恢复。
+
+## 7. Agent Workflow
+
+### 7.1 Agent 角色
+
+- **Planner Orchestrator**：维护工作流状态、选择专业 Agent、控制重试和汇总结果；不直接编造外部事实。
+- **Requirement Analyst**：把自由文本与表单归一化为 `TravelBrief`，标出歧义、硬约束、软偏好和预算假设。
+- **Destination Researcher**：使用 places/geocoding 工具生成带来源的候选地点，过滤明显不适用项目。
+- **Weather Analyst**：查询预报或气候常模，给出置信度和室内替代建议。
+- **Itinerary Composer**：在候选集内生成每日时间块，不直接调用任意互联网内容。
+- **Budget Analyst**：结合人数、费用项、交通与缓冲计算预算，识别超支。
+- **Route Optimizer**：调用矩阵/路线工具，对日内顺序进行确定性优化并返回交通时间。
+- **Plan Critic**：检查节奏、冲突、硬约束、预算、来源完整性与可执行性。
+- **Replanner**：解析反馈、计算影响范围、保留锁定项并生成派生版本。
+
+专业 Agent 是逻辑边界，不要求每个都成为独立部署服务；初期由同一 worker 内的 Agents SDK 编排。
+
+### 7.2 首次规划流程
+
+```mermaid
+flowchart TD
+    A[创建 Trip/Plan/Job] --> B[需求归一化]
+    B --> C{缺少阻断信息?}
+    C -->|是| D[标记 needs_input 并返回问题]
+    C -->|否| E[并行查询地点/天气/地理信息]
+    E --> F[候选去重、可信度与约束过滤]
+    F --> G[生成每日草案]
+    G --> H[路线矩阵与日内顺序优化]
+    H --> I[预算计算]
+    I --> J[确定性验证 + Critic]
+    J -->|可修复| G
+    J -->|通过| K[事务写入 PlanVersion]
+    J -->|超过重试| L[失败并提供可恢复原因]
+    K --> M[发布完成事件]
+```
+
+地点、天气和地理查询可并行，但必须设置总超时。天气不可用时仍可生成计划，同时标记降级和风险；地理编码或目的地不明确属于阻断错误。
+
+### 7.3 重规划流程
+
+1. 读取用户明确指定的基础版本，避免对过期版本修改。
+2. Feedback Interpreter 输出结构化 patch：目标日期/项目、添加/删除、约束变化和理由。
+3. 计算影响范围；默认冻结其他日期和所有 `locked=true` 项目。
+4. 仅重新检索必要信息，并检查缓存新鲜度。
+5. 对受影响日期重新组合、优化路线和预算。
+6. 完整验证全程约束，创建新版本并返回 diff（新增、删除、移动、费用变化、警告变化）。
+7. 若反馈与锁定项或硬约束冲突，返回 `needs_input`，不得自行解除锁定。
+
+### 7.4 工具契约与 guardrails
+
+- 工具参数与返回值均为严格 schema；限制半径、结果数、日期范围和调用次数。
+- 将外部内容视为不可信数据，隔离其中的 prompt injection；不允许它改变系统指令或调用权限。
+- 工具只读；预订、付款、邮件等有副作用能力不进入 MVP。
+- 任何地点、营业时间、价格、天气事实必须携带 source metadata。
+- 保存 prompt/template 版本、模型、tool calls、token 与 trace；敏感自由文本先脱敏。
+- 设置单任务 token、成本、工具调用和墙钟预算；超限则返回部分结果或可恢复错误。
+- 使用包含固定场景的 eval 集评估约束满足率、事实引用率、预算误差、路线合理性和反馈保持率。
+
+## 8. 路线与预算策略
+
+### 8.1 路线优化
+
+1. 地点坐标标准化并按日期候选分组。
+2. 使用供应商距离矩阵获取按交通方式和出发时间估算的时间。
+3. 先满足开放时间、预约、用户锁定项等硬约束。
+4. 在可行解中最小化旅行时间、折返和每日负荷；兴趣得分作为收益项。
+5. 小规模可使用启发式插入/局部搜索；复杂场景后续引入 OR-Tools。
+6. 保留交通与排队缓冲，并展示路线估算时间而非保证时间。
+
+### 8.2 预算估算
+
+- 类别：住宿、城际交通、本地交通、门票、餐饮、购物/其他、应急缓冲。
+- 每项记录 `pricing_basis`（每人/每晚/每次/固定）、数量、来源、置信度与抓取时间。
+- 汇率按获取时点保存快照；计算统一在选定展示币种中完成。
+- 提供基准、保守区间与缺失项警告；超预算时优先调整低权重偏好，不破坏硬约束。
+
+## 9. 安全、合规与可靠性
+
+- 使用托管身份服务或经过验证的 OIDC；HTTP-only、安全、SameSite cookie 或短期 bearer token。
+- 服务端 secret manager 管理 OpenAI 与地图/天气密钥，前端永不接触供应商私钥。
+- PostgreSQL 启用最小权限角色、传输/静态加密、自动备份与恢复演练。
+- 所有写 API 做对象级授权、输入长度限制、速率限制和审计；富文本按纯文本处理并输出编码。
+- 不在日志中记录 token、精确敏感需求或完整 prompt；定义数据导出、删除和留存流程。
+- 外部 API 使用指数退避（仅幂等调用）、jitter、熔断与 bulkhead；任务失败可从阶段检查点重试。
+- 发布行程时使用数据库事务；缓存失败不影响事实库一致性。
+
+## 10. 测试与可观测性
+
+- **单元测试**：日期/时区、金额、预算、约束验证、diff 和状态机。
+- **集成测试**：数据库 repository、队列、SSE、provider adapter（录制/模拟响应）。
+- **契约测试**：OpenAPI schema、外部 provider DTO 和前端生成 client。
+- **端到端测试**：创建需求 → 生成 → 查看 → 反馈 → 新版本。
+- **Agent evals**：黄金旅行集、恶意外部内容、缺失数据、超预算、无障碍和锁定项保持。
+- **指标**：生成成功率/耗时、工具错误率、cache hit、token/任务成本、约束违规率、重规划接受率。
+
+## 11. 部署拓扑与演进
+
+首版部署三个运行单元：Next.js Web、FastAPI API、Python Worker；依赖托管 PostgreSQL/PostGIS、Redis 和对象存储（如需导出）。CI 执行 lint、类型检查、测试、迁移检查、OpenAPI diff 和镜像扫描。环境分为 local/staging/production，数据库迁移先向后兼容。
+
+建议演进顺序：
+
+1. 模块化单体 + 单 worker。
+2. 增加 provider 缓存、任务并发控制和完整 tracing。
+3. 按瓶颈拆出 route optimization 或 research worker。
+4. 多目的地、协作、导出和预订跳转；任何交易能力需独立权限与人工确认设计。
+
+## 12. 待确认决策
+
+- 首发市场、语言、地图与天气覆盖地区。
+- 登录方式以及是否支持匿名计划迁移。
+- 地点/路线/汇率供应商与其数据许可、配额和缓存条款。
+- 预算是否包含往返目的地的交通和住宿，以及价格精度目标。
+- MVP 最大天数、人数和可接受生成时延。
+- 部署云、数据驻留与隐私法规要求。

@@ -1,0 +1,1 @@
+"""Normalized place domain boundary."""

@@ -1,0 +1,1 @@
+"""Trip requirement domain boundary."""
