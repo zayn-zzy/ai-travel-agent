@@ -27,7 +27,7 @@
 
 - [x] **T001 决策确认**：确定项目根目录、首发地区/语言、认证方式、云环境、地点/天气/路线供应商。验收：已形成 [ADR-0001](adr/0001-mvp-platform-and-providers.md)，列明成本、配额、许可、替代方案与复审条件。（2026-08-19）
 - [x] **T002 创建 monorepo 骨架**：已建立 pnpm workspace、根级构建命令、可构建的 Next.js/FastAPI 最小壳、共享包边界和结构校验。验收：前端 lint/typecheck/test/build、后端 pytest/mypy/Ruff 与零依赖结构检查通过，且无旅行领域或 Agent 业务实现。（2026-08-19）
-- [ ] **T003 初始化前端**：Next.js App Router、TypeScript strict、Tailwind CSS、ESLint、Vitest/Testing Library、首页 smoke test 与 Frontend CI workflow 已配置；首页 HTTP 200、冻结锁文件安装及本地 CI 等价门禁（lint/typecheck/test）通过。仓库尚无 Git remote，需首次 GitHub-hosted workflow 绿色运行后完成最终验收并勾选。（实现于 2026-08-19）
+- [x] **T003 初始化前端**：已配置 Next.js App Router、TypeScript strict、Tailwind CSS、ESLint、Vitest/Testing Library、首页 smoke test 与 Frontend CI workflow。验收：首页 HTTP 200、冻结锁文件安装、本地 CI 等价门禁（lint/typecheck/test）及 [GitHub-hosted Frontend CI](https://github.com/zayn-zzy/ai-travel-agent/actions/runs/32254008073) 均通过。（2026-08-19）
 - [ ] **T004 初始化后端**：配置 FastAPI、Python 包、Ruff/mypy/pytest、分层目录和 health endpoints。验收：`/health/live`、`/health/ready` 测试通过。
 - [ ] **T005 本地基础设施**：配置 PostgreSQL + PostGIS、Redis、环境变量模板和容器编排。验收：一条命令启动且 readiness 检查通过。
 - [ ] **T006 CI 基线**：前后端 lint、类型检查、测试、依赖缓存与 secret scan。验收：PR 检查可重复运行且失败会阻断合并。

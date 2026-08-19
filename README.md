@@ -52,12 +52,8 @@ Completed:
 
 - T001: MVP platform and provider decisions.
 - T002: executable monorepo skeleton.
-
-Implemented, awaiting hosted CI verification:
-
-- T003: the frontend baseline and its GitHub Actions workflow. The frozen-lockfile
-  install and CI-equivalent lint, strict type-check, and test gates pass locally;
-  a real hosted run requires this repository to be pushed to GitHub.
+- T003: frontend baseline, local quality gates, and a green GitHub-hosted
+  Frontend CI workflow.
 
 T002 includes:
 
@@ -76,9 +72,8 @@ Not yet available:
 - provider integrations or persistence;
 - travel-planning Agent behavior.
 
-After the first green hosted frontend workflow completes T003 acceptance, T004
-is the next focused task. It accepts and extends the backend baseline without
-introducing travel-domain behavior outside its scope.
+T004 is the next focused task. It accepts and extends the backend baseline
+without introducing travel-domain behavior outside its scope.
 
 ## Requirements
 
