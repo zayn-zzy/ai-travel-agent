@@ -29,7 +29,7 @@
 - [x] **T002 创建 monorepo 骨架**：已建立 pnpm workspace、根级构建命令、可构建的 Next.js/FastAPI 最小壳、共享包边界和结构校验。验收：前端 lint/typecheck/test/build、后端 pytest/mypy/Ruff 与零依赖结构检查通过，且无旅行领域或 Agent 业务实现。（2026-08-19）
 - [x] **T003 初始化前端**：已配置 Next.js App Router、TypeScript strict、Tailwind CSS、ESLint、Vitest/Testing Library、首页 smoke test 与 Frontend CI workflow。验收：首页 HTTP 200、冻结锁文件安装、本地 CI 等价门禁（lint/typecheck/test）及 [GitHub-hosted Frontend CI](https://github.com/zayn-zzy/ai-travel-agent/actions/runs/32254008073) 均通过。（2026-08-19）
 - [x] **T004 初始化后端**：已配置 FastAPI application factory、Hatchling Python 包、环境 Settings、Ruff/mypy/pytest、源码与 unit/integration 测试分层，以及可扩展的 health/readiness dependencies。验收：`make check-api` 全部通过（10 tests），真实 Uvicorn 请求下 `/health/live` 与 `/health/ready` 均返回 HTTP 200，依赖不可用时 readiness 返回 HTTP 503。（2026-08-19）
-- [ ] **T005 本地基础设施**：已实现 PostgreSQL 17 + PostGIS 3.5、带认证 Redis 7.2、非 root API 镜像、安全本地变量模板、Compose 健康依赖、真实并发 readiness 探针、Docker-independent 测试及 [AWS 东京区成本基线](costs/aws-tokyo-mvp-estimate.md)。代码验收：`make check-api` 通过（30 tests），Compose 契约与结构检查通过。运行验收待在具备 Docker Compose v2 的主机执行 `make infra-up`；当前执行主机未安装 Docker/Podman，因此暂不勾选。（2026-08-19）
+- [x] **T005 本地基础设施**：已实现 PostgreSQL 17 + PostGIS 3.5、带认证 Redis 7.2、非 root API 镜像、安全本地变量模板、Compose 健康依赖、真实并发 readiness 探针、Docker-independent 测试及 [AWS 东京区成本基线](costs/aws-tokyo-mvp-estimate.md)。验收：`make check-api` 通过（30 tests），Compose 契约与结构检查通过；[GitHub-hosted Local Infrastructure CI](https://github.com/zayn-zzy/ai-travel-agent/actions/runs/32339408219) 已成功构建并启动完整栈，API readiness、PostGIS 查询、认证 Redis PING 和资源清理均通过。（2026-08-20）
 - [ ] **T006 CI 基线**：前后端 lint、类型检查、测试、依赖缓存与 secret scan。验收：PR 检查可重复运行且失败会阻断合并。
 - [ ] **T007 可观测性基线**：结构化日志、request/trace ID、错误边界和基础指标。验收：一次请求可跨 API 与 worker 关联。
 

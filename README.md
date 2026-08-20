@@ -59,11 +59,9 @@ Completed:
   Frontend CI workflow.
 - T004: packaged FastAPI backend, strict Python quality gates, layered tests,
   and extensible liveness/readiness endpoints.
-
-Implemented and awaiting execution on a Docker-capable host:
-
 - T005: hardened local Compose topology, persistent PostGIS/Redis, containerized
-  API, concurrent real dependency probes, and AWS Tokyo cost baseline.
+  API, concurrent real dependency probes, AWS Tokyo cost baseline, and a green
+  GitHub-hosted Local Infrastructure CI workflow.
 
 T002 includes:
 
@@ -81,8 +79,8 @@ Not yet available:
 - provider integrations or persistence;
 - travel-planning Agent behavior.
 
-T005 can be accepted with `make infra-up` on a host with Docker Compose v2.
-After that command reports both checks ready, T006 is the next focused task.
+T005 was accepted by running `make infra-up` and direct PostGIS/Redis checks on
+a GitHub-hosted Ubuntu runner. T006 is the next focused task.
 
 ## Requirements
 
