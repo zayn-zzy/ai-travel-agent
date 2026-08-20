@@ -10,26 +10,34 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "fastapi>=0.115,<1.0",
+    "psycopg[binary]>=3.2,<4.0",
+    "pydantic>=2.10,<3.0",
     "pydantic-settings>=2.6,<3.0",
+    "redis>=6.2,<9.0",
     "uvicorn[standard]>=0.32,<1.0",
 ]
 
 [project.optional-dependencies]
 dev = [
+    # New Starlette releases prefer httpx2; older supported releases use httpx.
     "httpx>=0.27,<1.0",
+    "httpx2>=2.0,<3.0",
     "mypy>=1.13,<2.0",
     "pytest>=8.3,<9.0",
     "pytest-cov>=6.0,<7.0",
+    "pyyaml>=6.0,<7.0",
     "ruff>=0.8,<1.0",
+    "types-pyyaml>=6.0,<7.0",
 ]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/travel_planner"]
 
 [tool.pytest.ini_options]
-addopts = "--strict-config --strict-markers -q"
+addopts = "--strict-config --strict-markers -ra -q"
 pythonpath = ["src"]
 testpaths = ["tests"]
+xfail_strict = true
 
 [tool.ruff]
 line-length = 100
@@ -43,5 +51,5 @@ select = ["B", "E", "F", "I", "RUF", "SIM", "TCH", "UP"]
 python_version = "3.10"
 files = ["src", "tests"]
 strict = true
+warn_unused_configs = true
 warn_unreachable = true
-

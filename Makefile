@@ -3,9 +3,11 @@
 PNPM ?= pnpm
 PYTHON ?= python3
 VENV ?= .venv
+DOCKER ?= docker
 API_DIR := services/api
+COMPOSE := $(DOCKER) compose
 
-.PHONY: help bootstrap install-web install-api dev-web dev-api build lint typecheck test check structure clean
+.PHONY: help bootstrap install-web install-api dev-web dev-api infra-up infra-check infra-status infra-down build lint lint-api typecheck typecheck-api test test-api check check-api structure clean _require-docker
 
 help: ## Show available commands.
 	@awk 'BEGIN {FS = ":.*## "; printf "Usage: make <target>\n\nTargets:\n"} /^[a-zA-Z_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -17,6 +19,10 @@ install-web: ## Install JavaScript workspace dependencies.
 
 install-api: ## Create the Python virtual environment and install the API package.
 	test -d $(VENV) || $(PYTHON) -m venv $(VENV)
+	@$(VENV)/bin/python -m pip --version >/dev/null 2>&1 || { \
+		printf '%s\n' 'The virtual environment is missing pip. Install the OS Python venv package, recreate .venv, and retry.' >&2; \
+		exit 1; \
+	}
 	$(VENV)/bin/python -m pip install --upgrade pip
 	$(VENV)/bin/python -m pip install -e "$(API_DIR)[dev]"
 
@@ -26,25 +32,62 @@ dev-web: ## Start the Next.js development server.
 dev-api: ## Start the FastAPI development server.
 	$(VENV)/bin/python -m uvicorn travel_planner.main:app --app-dir $(API_DIR)/src --reload
 
+_require-docker:
+	@command -v $(DOCKER) >/dev/null 2>&1 || { \
+		printf '%s\n' 'Docker is required. Install Docker Engine or Docker Desktop with Compose v2.' >&2; \
+		exit 1; \
+	}
+	@$(COMPOSE) version >/dev/null 2>&1 || { \
+		printf '%s\n' 'Docker Compose v2 is required.' >&2; \
+		exit 1; \
+	}
+
+infra-up: _require-docker ## Build and start PostGIS, Redis, and the API, then verify readiness.
+	$(COMPOSE) up --detach --build --wait --wait-timeout 120
+	@$(MAKE) --no-print-directory infra-check
+
+infra-check: _require-docker ## Verify the running API reports both infrastructure dependencies ready.
+	@api_address="$$( $(COMPOSE) port api 8000 )"; \
+		case "$${api_address}" in \
+			127.0.0.1:*) ;; \
+			*) printf 'unexpected API binding: %s\n' "$${api_address}" >&2; exit 1 ;; \
+		esac; \
+		$(PYTHON) scripts/check-local-readiness.py --url "http://$${api_address}/health/ready"
+
+infra-status: _require-docker ## Show local container and health status.
+	$(COMPOSE) ps
+
+infra-down: _require-docker ## Stop local containers without deleting database or Redis data.
+	$(COMPOSE) down --remove-orphans
+
 build: ## Build every package that exposes a build script.
 	$(PNPM) --recursive --if-present build
 
-lint: ## Run frontend and backend linters.
+lint: lint-api ## Run frontend and backend linters.
 	$(PNPM) --recursive --if-present lint
+
+lint-api: ## Run backend lint and formatting checks.
 	$(VENV)/bin/ruff check $(API_DIR)
+	$(VENV)/bin/ruff format --check $(API_DIR)
 
-typecheck: ## Run frontend and backend static type checks.
+typecheck: typecheck-api ## Run frontend and backend static type checks.
 	$(PNPM) --recursive --if-present typecheck
-	$(VENV)/bin/mypy $(API_DIR)/src $(API_DIR)/tests
 
-test: ## Run frontend, shared-package, and backend tests.
+typecheck-api: ## Run backend strict static type checks.
+	$(VENV)/bin/mypy --config-file $(API_DIR)/pyproject.toml $(API_DIR)/src $(API_DIR)/tests
+
+test: test-api ## Run frontend, shared-package, and backend tests.
 	$(PNPM) --recursive --if-present test
-	$(VENV)/bin/pytest $(API_DIR)/tests
+
+test-api: ## Run backend tests using the service pytest configuration.
+	$(VENV)/bin/pytest -c $(API_DIR)/pyproject.toml $(API_DIR)/tests
 
 structure: ## Verify the monorepo skeleton and configuration boundaries.
 	bash scripts/check-structure.sh
 
 check: structure lint typecheck test build ## Run all local quality gates.
+
+check-api: lint-api typecheck-api test-api ## Run all backend quality gates.
 
 clean: ## Remove only generated local build and test output.
 	$(PNPM) --recursive --if-present clean

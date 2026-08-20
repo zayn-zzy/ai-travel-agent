@@ -1,8 +1,12 @@
 """Response schemas for process health endpoints."""
 
-from typing import ClassVar, Literal
+from typing import ClassVar, Final, Literal, TypeAlias
 
 from pydantic import BaseModel, ConfigDict, Field
+
+ReadinessStatus: TypeAlias = Literal["ready", "not_ready"]
+ReadinessChecks: TypeAlias = dict[str, ReadinessStatus]
+REQUIRED_READINESS_CHECKS: Final = frozenset({"postgresql", "redis"})
 
 
 class LivenessResponse(BaseModel):
@@ -18,5 +22,5 @@ class ReadinessResponse(BaseModel):
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid")
 
-    status: Literal["ready"] = "ready"
-    checks: dict[str, Literal["ready"]] = Field(default_factory=dict)
+    status: ReadinessStatus = "ready"
+    checks: ReadinessChecks = Field(default_factory=dict)

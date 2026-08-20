@@ -57,12 +57,15 @@ Focused commands:
 ```bash
 make dev-web
 make dev-api
+make infra-up
+make infra-check
+make infra-down
 pnpm --filter @ai-travel/web test
 pnpm ci:frontend
-.venv/bin/pytest services/api/tests
+make check-api
 bash scripts/check-structure.sh
 ```
 
-T005 will add local-infrastructure commands. T006 will expand the T003 frontend
-workflow into repository-wide CI with backend gates, caching, and secret
-scanning. Do not document commands that the repository cannot run.
+T006 will expand the T003 frontend workflow into repository-wide CI with backend
+gates, caching, and secret scanning. Do not document commands that the
+repository cannot run.

@@ -1,0 +1,72 @@
+name: Local Infrastructure CI
+
+on:
+  pull_request:
+    paths:
+      - .env.example
+      - .github/workflows/infrastructure.yml
+      - Makefile
+      - compose.yaml
+      - infra/docker/**
+      - scripts/check-local-readiness.py
+      - services/api/**
+  push:
+    branches:
+      - master
+    paths:
+      - .env.example
+      - .github/workflows/infrastructure.yml
+      - Makefile
+      - compose.yaml
+      - infra/docker/**
+      - scripts/check-local-readiness.py
+      - services/api/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: infrastructure-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compose-readiness:
+    name: Compose readiness
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_PROGRESS: plain
+      DOCKER_BUILDKIT: "1"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Report Docker versions
+        run: |
+          docker version
+          docker compose version
+
+      - name: Build, start, and verify the local stack
+        run: make infra-up
+
+      - name: Verify PostGIS and authenticated Redis directly
+        run: |
+          docker compose exec --no-TTY postgres sh -ec \
+            'PGPASSWORD="$POSTGRES_PASSWORD" psql --host=127.0.0.1 --username="$POSTGRES_USER" --dbname="$POSTGRES_DB" --tuples-only --no-align --command="SELECT PostGIS_Version()"'
+          docker compose exec --no-TTY redis sh -ec \
+            'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --no-auth-warning ping'
+
+      - name: Print diagnostics after a failure
+        if: failure()
+        run: |
+          docker compose ps --all
+          docker compose logs --no-color --tail=300
+
+      - name: Remove ephemeral runner resources
+        if: always()
+        continue-on-error: true
+        run: docker compose down --volumes --remove-orphans --timeout 20

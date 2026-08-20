@@ -241,7 +241,7 @@ MVP 默认每次规划护栏：最多 20 个最终 POI 候选、每天最多 10 
 - 每个 provider tool 都要有严格 Pydantic 输入/输出、timeout、错误分类、quota/cost telemetry 和 mock contract tests。
 - 使用 Google Places 数据的页面必须有合规署名；任何地图替换前先做数据混用许可审查。
 - 数据库 schema 不得将 provider 返回内容误标为永久 canonical truth。
-- T005 完成前输出实际 AWS 东京区成本估算；公开测试前再次截图/导出所有供应商配额与账单配置。
+- T005 已输出可版本化的 [AWS 东京区 MVP 成本基线](../costs/aws-tokyo-mvp-estimate.md)；公开测试前在 AWS Pricing Calculator 保存共享估算，并再次截图/导出所有供应商配额与账单配置。
 
 ## 7. 复审触发条件
 
@@ -253,4 +253,3 @@ MVP 默认每次规划护栏：最多 20 个最终 POI 候选、每天最多 10 
 - 需要长期保存/再分发供应商地点、天气或路线内容；
 - AWS 东京区不可满足成本、延迟、可用性或合规目标；
 - 认证超过 10,000 MAU、需要企业 SSO，或安全风险要求 Cognito Plus。
-

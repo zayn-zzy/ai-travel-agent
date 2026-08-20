@@ -5,8 +5,9 @@ budget-aware travel itineraries, then revising them from user feedback.
 
 The repository is currently at the executable engineering-skeleton stage. It
 contains a buildable frontend shell, a typed API bootstrap, shared package
-boundaries, and repository-wide quality commands. Travel planning, persistence,
-external providers, and Agent behavior are not implemented yet.
+boundaries, and a local PostGIS/Redis/API topology with real readiness probes.
+Travel planning, persistence repositories, external providers, and Agent
+behavior are not implemented yet.
 
 ## Product baseline
 
@@ -35,10 +36,12 @@ before implementation.
 │   ├── shared-config/       # Shared TypeScript/tooling configuration
 │   └── ui/                  # Reusable, domain-neutral UI components
 ├── infra/
-│   ├── docker/              # Local container assets (T005)
+│   ├── docker/              # Local container guidance and version policy
 │   └── terraform/           # Cloud infrastructure when activated
+├── compose.yaml             # PostGIS, authenticated Redis, and API
 └── docs/
     ├── adr/                 # Architecture Decision Records
+    ├── costs/               # Versioned cloud cost assumptions
     └── api/                 # API contract notes and generated artifacts
 ```
 
@@ -54,6 +57,13 @@ Completed:
 - T002: executable monorepo skeleton.
 - T003: frontend baseline, local quality gates, and a green GitHub-hosted
   Frontend CI workflow.
+- T004: packaged FastAPI backend, strict Python quality gates, layered tests,
+  and extensible liveness/readiness endpoints.
+
+Implemented and awaiting execution on a Docker-capable host:
+
+- T005: hardened local Compose topology, persistent PostGIS/Redis, containerized
+  API, concurrent real dependency probes, and AWS Tokyo cost baseline.
 
 T002 includes:
 
@@ -67,19 +77,19 @@ T002 includes:
 
 Not yet available:
 
-- PostgreSQL/PostGIS or Redis containers;
 - authentication, trip or itinerary APIs;
 - provider integrations or persistence;
 - travel-planning Agent behavior.
 
-T004 is the next focused task. It accepts and extends the backend baseline
-without introducing travel-domain behavior outside its scope.
+T005 can be accepted with `make infra-up` on a host with Docker Compose v2.
+After that command reports both checks ready, T006 is the next focused task.
 
 ## Requirements
 
 - Node.js 24 LTS
 - pnpm 10 (Corepack reads the pinned version from `package.json`)
 - Python 3.10 or newer with `venv` support
+- Docker Engine or Docker Desktop with Compose v2
 - GNU Make (optional convenience wrapper)
 
 ## Setup
@@ -97,14 +107,20 @@ the service README.
 ```bash
 make dev-web      # Next.js development server
 make dev-api      # FastAPI development server
+make infra-up     # PostGIS + Redis + API; wait and assert real readiness
+make infra-check  # repeat the readiness assertion
+make infra-down   # stop containers while preserving named volumes
 make structure    # zero-dependency skeleton validation
 make lint
 make typecheck
 make test
 make build
 make check        # all quality gates
+make check-api    # Ruff, strict mypy, and pytest for FastAPI
 pnpm ci:frontend  # exact frontend lint/typecheck/test sequence
 ```
 
 Do not commit `.env` files, API keys, generated credentials, caches, build
 outputs, model traces containing personal data, or provider response dumps.
+The defaults in `.env.example` are public local-only placeholders and must not
+be reused in any deployed environment.
