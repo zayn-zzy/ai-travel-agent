@@ -7,7 +7,7 @@ DOCKER ?= docker
 API_DIR := services/api
 COMPOSE := $(DOCKER) compose
 
-.PHONY: help bootstrap install-web install-api dev-web dev-api infra-up infra-check infra-status infra-down build lint lint-api typecheck typecheck-api test test-api check check-api structure clean _require-docker
+.PHONY: help bootstrap install-web install-api dev-web dev-api infra-up infra-check infra-status infra-down build lint lint-api typecheck typecheck-api test test-api check check-ci check-api structure clean _require-docker
 
 help: ## Show available commands.
 	@awk 'BEGIN {FS = ":.*## "; printf "Usage: make <target>\n\nTargets:\n"} /^[a-zA-Z_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -86,6 +86,8 @@ structure: ## Verify the monorepo skeleton and configuration boundaries.
 	bash scripts/check-structure.sh
 
 check: structure lint typecheck test build ## Run all local quality gates.
+
+check-ci: structure lint typecheck test ## Run the local equivalent of the required CI quality gates.
 
 check-api: lint-api typecheck-api test-api ## Run all backend quality gates.
 

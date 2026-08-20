@@ -20,8 +20,8 @@ behavior are not implemented yet.
   provider adapters.
 
 See [the architecture](docs/architecture.md), [the development
-plan](docs/development-plan.md), and [ADR-0001](docs/adr/0001-mvp-platform-and-providers.md)
-before implementation.
+plan](docs/development-plan.md), [the CI policy](docs/ci.md), and
+[ADR-0001](docs/adr/0001-mvp-platform-and-providers.md) before implementation.
 
 ## Repository layout
 
@@ -59,11 +59,12 @@ Completed:
   Frontend CI workflow.
 - T004: packaged FastAPI backend, strict Python quality gates, layered tests,
   and extensible liveness/readiness endpoints.
-
-Implemented and awaiting execution on a Docker-capable host:
-
 - T005: hardened local Compose topology, persistent PostGIS/Redis, containerized
-  API, concurrent real dependency probes, and AWS Tokyo cost baseline.
+  API, concurrent real dependency probes, AWS Tokyo cost baseline, and a green
+  GitHub-hosted Local Infrastructure CI workflow.
+- T006: reproducible frontend/backend quality gates, lockfile-aware dependency
+  caches, full-history secret scanning, a fail-closed aggregate check, and an
+  enforced default-branch ruleset verified by a red-to-green PR exercise.
 
 T002 includes:
 
@@ -81,8 +82,10 @@ Not yet available:
 - provider integrations or persistence;
 - travel-planning Agent behavior.
 
-T005 can be accepted with `make infra-up` on a host with Docker Compose v2.
-After that command reports both checks ready, T006 is the next focused task.
+T005 was accepted by running `make infra-up` and direct PostGIS/Redis checks on
+a GitHub-hosted Ubuntu runner. T006 was accepted with an active GitHub ruleset
+and a real failure-and-recovery exercise on pull request #1. T007 is the next
+focused task.
 
 ## Requirements
 
@@ -116,6 +119,7 @@ make typecheck
 make test
 make build
 make check        # all quality gates
+make check-ci     # required CI lint/typecheck/test gates, without build
 make check-api    # Ruff, strict mypy, and pytest for FastAPI
 pnpm ci:frontend  # exact frontend lint/typecheck/test sequence
 ```
