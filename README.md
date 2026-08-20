@@ -20,8 +20,8 @@ behavior are not implemented yet.
   provider adapters.
 
 See [the architecture](docs/architecture.md), [the development
-plan](docs/development-plan.md), and [ADR-0001](docs/adr/0001-mvp-platform-and-providers.md)
-before implementation.
+plan](docs/development-plan.md), [the CI policy](docs/ci.md), and
+[ADR-0001](docs/adr/0001-mvp-platform-and-providers.md) before implementation.
 
 ## Repository layout
 
@@ -114,6 +114,7 @@ make typecheck
 make test
 make build
 make check        # all quality gates
+make check-ci     # required CI lint/typecheck/test gates, without build
 make check-api    # Ruff, strict mypy, and pytest for FastAPI
 pnpm ci:frontend  # exact frontend lint/typecheck/test sequence
 ```

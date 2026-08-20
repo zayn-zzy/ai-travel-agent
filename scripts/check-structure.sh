@@ -23,8 +23,9 @@ required_directories=(
 )
 
 required_files=(
-  .github/workflows/frontend.yml
+  .github/workflows/ci.yml
   .github/workflows/infrastructure.yml
+  .gitleaks.toml
   AGENTS.md
   README.md
   compose.yaml
@@ -32,6 +33,7 @@ required_files=(
   pnpm-workspace.yaml
   apps/web/package.json
   services/api/pyproject.toml
+  services/api/uv.lock
   services/api/Dockerfile
   services/api/.dockerignore
   services/api/src/travel_planner/api/dependencies/health.py
@@ -48,6 +50,7 @@ required_files=(
   packages/shared-config/package.json
   packages/ui/package.json
   docs/architecture.md
+  docs/ci.md
   docs/development-plan.md
   docs/adr/0001-mvp-platform-and-providers.md
   docs/costs/aws-tokyo-mvp-estimate.md

@@ -50,6 +50,7 @@ Install both workspaces and run all quality gates:
 ```bash
 make bootstrap
 make check
+make check-ci
 ```
 
 Focused commands:
@@ -66,6 +67,7 @@ make check-api
 bash scripts/check-structure.sh
 ```
 
-T006 will expand the T003 frontend workflow into repository-wide CI with backend
-gates, caching, and secret scanning. Do not document commands that the
-repository cannot run.
+CI dependency changes must update and review `pnpm-lock.yaml` or
+`services/api/uv.lock` as applicable. The required aggregate GitHub check is
+named `Required checks`; keep it unconditionally present on pull requests. Do
+not document commands that the repository cannot run.

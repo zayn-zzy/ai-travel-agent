@@ -13,6 +13,18 @@ providers, jobs, and Agent behavior are deliberately excluded.
 
 From the repository root:
 
+For the same frozen dependency graph used by CI (recommended):
+
+```bash
+uv sync --directory services/api --frozen --extra dev
+```
+
+This creates `services/api/.venv`; run focused checks with
+`make VENV=services/api/.venv check-api`. The repository requires uv 0.12.5 and
+records exact artifacts and hashes in `services/api/uv.lock`.
+
+The standard editable pip setup remains available for Python development:
+
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install --upgrade pip
