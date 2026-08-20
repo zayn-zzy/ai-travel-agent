@@ -85,3 +85,25 @@ underlying required context configured by the ruleset is the unique job name
 
 This failure-and-recovery check proves the external repository rule, not merely
 the workflow YAML. Do not merge the deliberately failing validation commit.
+
+## T006 verification record
+
+T006 was verified on pull request
+[#1](https://github.com/zayn-zzy/ai-travel-agent/pull/1) on 2026-08-20:
+
+- Repository ruleset
+  [`master protection`](https://github.com/zayn-zzy/ai-travel-agent/rules/21080943)
+  is active for the default branch. It requires pull requests and the strict
+  `Required checks` status check, has no bypass actor, and blocks force pushes
+  and deletion.
+- Disposable commit `2b6eb7f` added one deterministic failing Vitest assertion.
+  In [the negative run](https://github.com/zayn-zzy/ai-travel-agent/actions/runs/32347857383),
+  `Frontend` and the fail-closed `Required checks` job failed while GitHub
+  reported the pull request's `mergeable_state` as `unstable`.
+- Revert commit `8eab5ed` removed the probe. In
+  [the recovery run](https://github.com/zayn-zzy/ai-travel-agent/actions/runs/32348000394),
+  `Frontend`, `Backend`, `Secret scan`, and `Required checks` all succeeded, and
+  GitHub reported the pull request's `mergeable_state` as `clean`.
+
+The temporary probe does not exist in the resulting tree; its commit and revert
+remain in pull request history as an auditable failure-and-recovery exercise.

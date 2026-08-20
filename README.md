@@ -62,6 +62,9 @@ Completed:
 - T005: hardened local Compose topology, persistent PostGIS/Redis, containerized
   API, concurrent real dependency probes, AWS Tokyo cost baseline, and a green
   GitHub-hosted Local Infrastructure CI workflow.
+- T006: reproducible frontend/backend quality gates, lockfile-aware dependency
+  caches, full-history secret scanning, a fail-closed aggregate check, and an
+  enforced default-branch ruleset verified by a red-to-green PR exercise.
 
 T002 includes:
 
@@ -80,7 +83,9 @@ Not yet available:
 - travel-planning Agent behavior.
 
 T005 was accepted by running `make infra-up` and direct PostGIS/Redis checks on
-a GitHub-hosted Ubuntu runner. T006 is the next focused task.
+a GitHub-hosted Ubuntu runner. T006 was accepted with an active GitHub ruleset
+and a real failure-and-recovery exercise on pull request #1. T007 is the next
+focused task.
 
 ## Requirements
 
