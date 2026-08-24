@@ -1,13 +1,13 @@
 # AI Travel Planner API
 
-FastAPI service for the M1 AI Travel Planner requirement-management slice and
-the T201 external-provider contract boundary. It
+FastAPI service for the M1 AI Travel Planner requirement-management slice,
+the T201 external-provider contract boundary, and the T202 geocoding adapter. It
 contains real PostgreSQL/PostGIS and Redis probes, the T007 observability/error
 boundary, pooled SQLAlchemy transactions, reversible User/Trip migrations,
 Amazon Cognito access-token validation, owner-scoped Trip use cases, and strict
-provider-neutral DTOs and Protocol ports. Queue execution, real provider
-adapters, Plan models, and Agent behavior remain excluded until their dedicated
-milestones.
+provider-neutral DTOs and Protocol ports. Google destination geocoding is the
+first concrete adapter; queue execution, the remaining provider adapters, Plan
+models, and Agent behavior remain excluded until their dedicated milestones.
 
 ## Requirements
 
@@ -65,9 +65,12 @@ the versioned business API:
   production must explicitly set `TRAVEL_PLANNER_METRICS_ENABLED=true` after a
   private collector route or security-group rule exists.
 
-PostgreSQL readiness runs through the application-owned SQLAlchemy pool. Redis
-continues to use a short-lived client until T301 introduces its long-lived
-client/queue boundary.
+PostgreSQL readiness runs through the application-owned SQLAlchemy pool. The
+readiness probe continues to use a short-lived Redis client. T202 exposes an
+async resource factory that creates one bounded HTTPX pool and async Redis pool,
+injects them through narrow cache/rate-limit protocols, and closes both on exit.
+A planning worker will enter that factory when geocoding is wired into its
+dedicated milestone.
 
 ## Authentication and Trip API
 
@@ -167,9 +170,69 @@ Provider-originated empty results retain result-level freshness metadata for
 negative caching; the locally rejected outside-forecast-window state has no
 fabricated source. `ProviderError` is reserved for technical failures and
 derives retryability centrally from its stable category. Contracts never carry
-raw responses or SDK objects. T201 performs no network calls and adds no
-timeout, cache, quota, or retry implementation; those belong to the T202–T205
-adapters.
+raw responses or SDK objects. T201 itself performs no network calls; T202 is the
+first implementation of the timeout, cache, and quota boundaries that the
+remaining T203–T205 adapters must follow.
+
+## Geocoding adapter
+
+`travel_planner.providers.geocoding` implements the provider-neutral
+`GeocodingProvider` against Google Geocoding API v3. It sends the bounded query,
+locale, region bias, and an optional circle converted to geographic bounds. A
+strict private response schema normalizes opaque place references, WGS84
+coordinates, display/address fields, administrative data, granularity, partial
+match state, UTC retrieval/expiry timestamps, and plain-text attribution.
+Duplicate references are removed before the caller's result limit is applied:
+one remaining candidate is `matched`, two or more are `ambiguous`, and
+`ZERO_RESULTS` is normal `no_result` data. The adapter never silently selects
+the first ambiguous destination.
+
+Every real request is constrained by both an AnyIO wall-clock deadline and an
+HTTPX timeout. The endpoint is a code-owned HTTPS constant, while the resource
+factory disables redirects and environment proxy use and bounds both HTTP and
+Redis connection pools. JSON content type is required, and responses above 512
+KiB are rejected. HTTP status, Google status, network, timeout, quota, permission, and
+malformed-response failures are mapped to sanitized `ProviderError` kinds; API
+keys, request URLs, raw response bodies, supplier error messages, and
+destination text are never logged.
+
+Cache lookup happens before rate-limit admission. Redis keys contain a keyed
+SHA-256 digest of the complete neutral request rather than destination text.
+Shared cache values contain only schema-versioned provider references and
+coordinates for unique, non-partial matches; raw Google payloads, negative
+results, formatted addresses, and ambiguous candidates are never stored. A
+cache hit is explicitly returned as `coordinates_only` with the initiating
+query marked `user_input`, no formatted address, and unknown granularity, so a
+consumer cannot mistake licensed coordinates for complete supplier content.
+This path is opt-in through `GeocodeRequest.accept_coordinates_only`; its
+default `false` bypasses cache reads and performs a fresh lookup for callers
+that require complete address fields. The local policy flag is excluded from
+the HMAC digest so a full lookup can populate the same coordinate entry. Entries
+have one bounded TTL, expired/corrupt entries are discarded, and cache failure
+degrades to a live request. The distributed Redis token bucket uses Redis
+server time, a separately bounded burst capacity, and one atomic Lua operation. It fails
+closed as `unavailable` when admission cannot be established and returns a
+bounded `rate_limited` retry delay when empty.
+
+Runtime policy is configured with:
+
+- `TRAVEL_PLANNER_GOOGLE_MAPS_API_KEY` — optional at general API startup, but a
+  valid server-side `SecretStr` is required to construct the adapter;
+- `TRAVEL_PLANNER_GEOCODING_TIMEOUT_SECONDS` — HTTP and wall-clock deadline;
+- `TRAVEL_PLANNER_GEOCODING_CACHE_TTL_SECONDS` — positive coordinate TTL;
+- `TRAVEL_PLANNER_GEOCODING_RATE_LIMIT_REQUESTS` and
+  `TRAVEL_PLANNER_GEOCODING_RATE_LIMIT_WINDOW_SECONDS` — shared token-bucket
+  refill rate and window;
+- `TRAVEL_PLANNER_GEOCODING_RATE_LIMIT_BURST` — maximum immediate burst;
+- `TRAVEL_PLANNER_GEOCODING_REDIS_TIMEOUT_SECONDS` — caller-side bound for
+  Redis cache and limiter operations.
+
+The committed environment example contains no usable provider credential. The
+real key must come from a server-side secret manager with API and source
+restrictions. Unit tests use injected HTTP/cache/rate-limit doubles and make no
+Google or Redis network calls; they cover successful normalization, no result,
+ambiguity, timeout, cache policy, atomic admission, failure mapping, and secret
+non-disclosure.
 
 ## Observability contract
 
@@ -227,8 +290,9 @@ administrative disposable test database.
 - `core/`: environment-backed configuration and future cross-cutting policy.
 - `domains/trips/`: owner-scoped repositories and deterministic Trip use cases.
 - `providers/contracts/`: provider-neutral DTOs, errors, and structural ports;
-  `providers/` outside that package contains future adapters. Provider DTOs and
-  adapter imports stay out of domains.
+  `providers/geocoding/` contains the concrete Google adapter plus narrow Redis
+  cache/rate-limit boundaries. Provider DTOs and adapter imports stay out of
+  domains.
 - `persistence/`: declarative User/Trip mappings, pooled engine/session factory,
   and the request transaction boundary.
 - `jobs/` and `agents/`: asynchronous planning and Agent orchestration added in

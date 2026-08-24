@@ -56,6 +56,13 @@ class Settings(BaseSettings):
     cognito_jwks_max_keys: int = Field(default=4, ge=1, le=8)
     cognito_clock_skew_seconds: int = Field(default=30, ge=0, le=120)
     cognito_max_token_lifetime_seconds: int = Field(default=3600, ge=300, le=3600)
+    google_maps_api_key: SecretStr | None = None
+    geocoding_timeout_seconds: float = Field(default=3.0, gt=0, le=10)
+    geocoding_cache_ttl_seconds: int = Field(default=300, ge=30, le=2_592_000)
+    geocoding_rate_limit_requests: int = Field(default=50, ge=1, le=1_000)
+    geocoding_rate_limit_window_seconds: int = Field(default=60, ge=1, le=3_600)
+    geocoding_rate_limit_burst: int = Field(default=5, ge=1, le=100)
+    geocoding_redis_timeout_seconds: float = Field(default=0.5, gt=0, le=2)
     database_url: SecretStr = Field(default=SecretStr(LOCAL_DATABASE_URL))
     database_pool_size: int = Field(default=5, ge=1, le=20)
     database_max_overflow: int = Field(default=5, ge=0, le=20)
@@ -85,7 +92,7 @@ class Settings(BaseSettings):
         if not isinstance(data, dict):
             return data
         masked_data = dict(data)
-        for field_name in ("database_url", "redis_url"):
+        for field_name in ("database_url", "redis_url", "google_maps_api_key"):
             value = masked_data.get(field_name)
             if isinstance(value, str):
                 masked_data[field_name] = SecretStr(value)
@@ -129,6 +136,17 @@ class Settings(BaseSettings):
             raise ValueError("Cognito audience must be an app-client identifier")
         return value
 
+    @field_validator("google_maps_api_key")
+    @classmethod
+    def validate_google_maps_api_key(cls, value: SecretStr | None) -> SecretStr | None:
+        """Reject empty, control-bearing, or unexpectedly sized provider keys."""
+        if value is None:
+            return None
+        raw_value = value.get_secret_value()
+        if not 20 <= len(raw_value) <= 255 or any(ord(character) < 33 for character in raw_value):
+            raise ValueError("Google Maps API key has an invalid format")
+        return value
+
     @model_validator(mode="after")
     def reject_local_urls_in_deployed_environments(self) -> Settings:
         """Prevent public local placeholders from reaching deployed environments."""
@@ -153,6 +171,13 @@ class Settings(BaseSettings):
             or self.cognito_audience == LOCAL_COGNITO_AUDIENCE
         ):
             raise ValueError("staging and production require non-placeholder Cognito settings")
+        return self
+
+    @model_validator(mode="after")
+    def validate_geocoding_rate_policy(self) -> Settings:
+        """Burst capacity cannot exceed the configured whole-window budget."""
+        if self.geocoding_rate_limit_burst > self.geocoding_rate_limit_requests:
+            raise ValueError("geocoding rate-limit burst cannot exceed requests per window")
         return self
 
 

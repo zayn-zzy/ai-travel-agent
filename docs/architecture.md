@@ -112,7 +112,8 @@ T201 将上述端口冻结在 `travel_planner.providers.contracts`：请求与�
 
 Places 端口同时表达带逻辑 UUID 会话的 autocomplete、文本搜索、位置加分类的 nearby 搜索和
 详情查询；会话 ID 由应用生成，adapter 负责转换为供应商 token。搜索、联想、地理编码和详情的
-空/不存在结果也携带结果级来源与过期时间，以支持可审计负缓存。天气的 `no_coverage` 携带来源，
+空/不存在结果也携带结果级来源与过期时间，以支持可审计的新鲜度策略；具体 adapter 是否可做
+负缓存必须服从供应商条款（T202 Google adapter 明确不缓存无结果）。天气的 `no_coverage` 携带来源，
 而请求日期本地判定为 `outside_supported_window` 时不伪造 provider 来源。
 
 无地点、目的地歧义、无路线以及 forecast/climate normal/unavailable 是可枚举的正常结果；
@@ -120,6 +121,27 @@ Places 端口同时表达带逻辑 UUID 会话的 autocomplete、文本搜索、
 `rate_limited`、`timeout`、`unavailable` 默认可重试，具体 adapter 不得自行改变分类。真实 SDK、
 HTTP client、timeout、缓存、限流和 telemetry 实现在 T202–T205 的 adapter 中；`domains/` 不得
 导入 adapter、HTTP SDK 或供应商命名类型。
+
+T202 在 `travel_planner.providers.geocoding` 实现 Google Geocoding API v3 adapter，但对边界
+调用者仍只暴露 T201 `GeocodingProvider`。查询的 locale、region 和可选圆形位置偏置在
+adapter 内转为供应商参数；供应商响应先经过有字段/数量/长度上界的私有 schema，再归一化
+为 WGS84 坐标、opaque reference、地址层级、UTC 新鲜度和纯文本署名。去重后仅有一个
+候选才是 `matched`，两个及以上返回 `ambiguous`，不将供应商排名误当成用户选择。
+
+地理编码共享缓存使用 API key 加键的 SHA-256 请求摘要，Redis key 不包含明文目的地。
+只缓存唯一且非 partial match 的 provider reference 和坐标；不缓存无结果、原始
+provider payload、格式化地址或歧义候选文本。调用方只有显式设置
+`accept_coordinates_only=true` 才会读取缓存；命中标记为 `coordinates_only`，用户原查询标记为
+`user_input`，格式化地址为空且粒度为 unknown。默认 false 会跳过缓存读取并获取完整内容。
+缓存不可用时 fail open 到受限的实时调用；限流则使用 Redis server time、独立
+burst 上限和单个 Lua 操作的跨进程 token bucket，无法建立配额决策时
+fail closed。每次网络调用同时受 HTTP timeout、总 wall-clock deadline 和 512 KiB 响应上限
+约束；endpoint 是代码固定的 HTTPS 地址，async 资源工厂禁用 HTTP redirect/environment proxy、
+限制 HTTP/Redis 连接池并在退出时关闭两者。HTTP/provider 状态、超时、网络与校验故障只映射为
+稳定 `ProviderErrorKind`，日志不包含 API key、请求 URL、目的地文本、响应 body 或供应商
+error message。Google Maps 能力共享 `google_maps` 外部 ID 命名空间，避免后续 Places adapter
+把同一个 place ID 误判为不同实体。未来调用该 adapter 的 API/worker 运行时必须在完整调用期间
+进入该资源工厂。
 
 ## 4. 建议目录结构
 

@@ -41,6 +41,20 @@ class GeocodeStatus(str, Enum):
     NO_RESULT = "no_result"
 
 
+class GeocodeContentLevel(str, Enum):
+    """How much supplier content is present on a normalized candidate."""
+
+    FULL = "full"
+    COORDINATES_ONLY = "coordinates_only"
+
+
+class GeocodeTextOrigin(str, Enum):
+    """Distinguish supplier text from the initiating user's own query."""
+
+    PROVIDER = "provider"
+    USER_INPUT = "user_input"
+
+
 class GeocodeRequest(ProviderDTO):
     """Resolve bounded user text into zero or more geographic candidates."""
 
@@ -48,16 +62,20 @@ class GeocodeRequest(ProviderDTO):
     locale: LocaleCode = "zh-CN"
     region_code: RegionCode | None = "JP"
     location_bias: GeoCircle | None = None
-    max_results: Annotated[int, Field(strict=True, ge=1, le=10)] = 5
+    accept_coordinates_only: bool = False
+    # Ambiguity is a first-class result and therefore requires room for at least
+    # two candidates. A limit of one would silently turn an ambiguous response
+    # into a false unique match.
+    max_results: Annotated[int, Field(strict=True, ge=2, le=10)] = 5
 
 
 class GeocodeCandidate(ProviderDTO):
     """One normalized address or destination candidate."""
 
     reference: ProviderReference
-    name_display: Annotated[str, Field(min_length=1, max_length=300)]
+    name_display: Annotated[str, Field(min_length=1, max_length=500)]
     name_local: Annotated[str, Field(min_length=1, max_length=300)] | None = None
-    formatted_address: Annotated[str, Field(min_length=1, max_length=500)]
+    formatted_address: Annotated[str, Field(min_length=1, max_length=500)] | None
     location: GeoPoint
     timezone: Annotated[str, Field(min_length=1, max_length=64)] | None = None
     granularity: GeocodeGranularity
@@ -72,6 +90,8 @@ class GeocodeCandidate(ProviderDTO):
         ]
         | None
     ) = None
+    content_level: GeocodeContentLevel = GeocodeContentLevel.FULL
+    text_origin: GeocodeTextOrigin = GeocodeTextOrigin.PROVIDER
     source: SourceMetadata
 
     @field_validator("timezone")
@@ -96,6 +116,33 @@ class GeocodeCandidate(ProviderDTO):
     def validate_source_provider(self) -> GeocodeCandidate:
         if self.reference.provider_id != self.source.provider_id:
             raise ValueError("geocode reference and source provider must match")
+        if self.content_level is GeocodeContentLevel.FULL:
+            if self.formatted_address is None:
+                raise ValueError("full geocode candidates require a formatted address")
+            if self.text_origin is not GeocodeTextOrigin.PROVIDER:
+                raise ValueError("full geocode candidate text must come from the provider")
+            return self
+
+        if self.text_origin is not GeocodeTextOrigin.USER_INPUT:
+            raise ValueError("coordinate-only candidate text must be marked as user input")
+        if self.formatted_address is not None:
+            raise ValueError("coordinate-only candidates cannot include a formatted address")
+        if self.granularity is not GeocodeGranularity.UNKNOWN:
+            raise ValueError("coordinate-only candidates must use unknown granularity")
+        if self.partial_match:
+            raise ValueError("coordinate-only candidates cannot claim a partial supplier match")
+        if any(
+            value is not None
+            for value in (
+                self.name_local,
+                self.timezone,
+                self.country_code,
+                self.administrative_area,
+                self.locality,
+                self.confidence,
+            )
+        ):
+            raise ValueError("coordinate-only candidates cannot include uncached details")
         return self
 
 

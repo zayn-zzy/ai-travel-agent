@@ -3,11 +3,22 @@
 from __future__ import annotations
 
 from enum import Enum
+from typing import TYPE_CHECKING
 
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram
 
+if TYPE_CHECKING:
+    from travel_planner.providers.contracts import ProviderService
+    from travel_planner.providers.telemetry import (
+        ProviderCacheOutcome,
+        ProviderCallOutcome,
+        ProviderOperation,
+        ProviderRateLimitOutcome,
+    )
+
 _HTTP_DURATION_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10)
 _WORKER_DURATION_BUCKETS = (0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60)
+_PROVIDER_DURATION_BUCKETS = (0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 3, 5, 10)
 
 
 class WorkerOperation(str, Enum):
@@ -83,6 +94,31 @@ class ObservabilityMetrics:
             buckets=_WORKER_DURATION_BUCKETS,
             registry=registry,
         )
+        self.provider_calls_total = Counter(
+            "travel_planner_provider_calls_total",
+            "Completed external provider calls.",
+            labelnames=("service", "operation", "outcome"),
+            registry=registry,
+        )
+        self.provider_call_duration_seconds = Histogram(
+            "travel_planner_provider_call_duration_seconds",
+            "External provider call duration in seconds.",
+            labelnames=("service", "operation", "outcome"),
+            buckets=_PROVIDER_DURATION_BUCKETS,
+            registry=registry,
+        )
+        self.provider_cache_events_total = Counter(
+            "travel_planner_provider_cache_events_total",
+            "Provider cache outcomes.",
+            labelnames=("service", "operation", "outcome"),
+            registry=registry,
+        )
+        self.provider_rate_limit_events_total = Counter(
+            "travel_planner_provider_rate_limit_events_total",
+            "Provider local rate-limit outcomes.",
+            labelnames=("service", "operation", "outcome"),
+            registry=registry,
+        )
 
     def start_http_request(self, method: str) -> None:
         """Increment the bounded in-progress request gauge."""
@@ -127,6 +163,51 @@ class ObservabilityMetrics:
             operation=operation.value,
             outcome=outcome.value,
         ).observe(duration_seconds)
+
+    def record_provider_call(
+        self,
+        *,
+        service: ProviderService,
+        operation: ProviderOperation,
+        outcome: ProviderCallOutcome,
+        duration_seconds: float,
+    ) -> None:
+        """Record an outbound call using only code-owned bounded labels."""
+        labels = {
+            "service": service.value,
+            "operation": operation.value,
+            "outcome": outcome.value,
+        }
+        self.provider_calls_total.labels(**labels).inc()
+        self.provider_call_duration_seconds.labels(**labels).observe(duration_seconds)
+
+    def record_provider_cache(
+        self,
+        *,
+        service: ProviderService,
+        operation: ProviderOperation,
+        outcome: ProviderCacheOutcome,
+    ) -> None:
+        """Record a cache event without supplier, key, user, or destination data."""
+        self.provider_cache_events_total.labels(
+            service=service.value,
+            operation=operation.value,
+            outcome=outcome.value,
+        ).inc()
+
+    def record_provider_rate_limit(
+        self,
+        *,
+        service: ProviderService,
+        operation: ProviderOperation,
+        outcome: ProviderRateLimitOutcome,
+    ) -> None:
+        """Record a bounded local admission result."""
+        self.provider_rate_limit_events_total.labels(
+            service=service.value,
+            operation=operation.value,
+            outcome=outcome.value,
+        ).inc()
 
 
 def _status_class(status_code: int) -> str:

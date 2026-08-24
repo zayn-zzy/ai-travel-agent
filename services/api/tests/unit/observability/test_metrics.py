@@ -7,6 +7,13 @@ from travel_planner.observability.metrics import (
     WorkerOperation,
     WorkerOutcome,
 )
+from travel_planner.providers.contracts import ProviderService
+from travel_planner.providers.telemetry import (
+    ProviderCacheOutcome,
+    ProviderCallOutcome,
+    ProviderOperation,
+    ProviderRateLimitOutcome,
+)
 
 
 def test_http_metrics_use_route_templates_and_status_classes() -> None:
@@ -68,3 +75,42 @@ def test_metric_registries_are_isolated_per_application() -> None:
 
     assert 'route="/api/v1/plans"' in generate_latest(first_registry).decode()
     assert 'route="/api/v1/plans"' not in generate_latest(second_registry).decode()
+
+
+def test_provider_metrics_use_only_code_owned_low_cardinality_labels() -> None:
+    """Provider metrics never contain supplier, user, destination, or cache-key data."""
+    registry = CollectorRegistry()
+    metrics = ObservabilityMetrics(registry)
+
+    metrics.record_provider_call(
+        service=ProviderService.GEOCODING,
+        operation=ProviderOperation.GEOCODE,
+        outcome=ProviderCallOutcome.SUCCESS,
+        duration_seconds=0.2,
+    )
+    metrics.record_provider_cache(
+        service=ProviderService.GEOCODING,
+        operation=ProviderOperation.GEOCODE,
+        outcome=ProviderCacheOutcome.HIT,
+    )
+    metrics.record_provider_rate_limit(
+        service=ProviderService.GEOCODING,
+        operation=ProviderOperation.GEOCODE,
+        outcome=ProviderRateLimitOutcome.ALLOWED,
+    )
+    payload = generate_latest(registry).decode()
+
+    assert (
+        'travel_planner_provider_calls_total{operation="geocode",outcome="success",'
+        'service="geocoding"} 1.0'
+    ) in payload
+    assert (
+        'travel_planner_provider_cache_events_total{operation="geocode",outcome="hit",'
+        'service="geocoding"} 1.0'
+    ) in payload
+    assert (
+        'travel_planner_provider_rate_limit_events_total{operation="geocode",outcome="allowed",'
+        'service="geocoding"} 1.0'
+    ) in payload
+    assert "google" not in payload
+    assert "京都" not in payload

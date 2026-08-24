@@ -18,10 +18,12 @@ from travel_planner.providers.contracts import (
     ExchangeRateRequest,
     GeoCircle,
     GeocodeCandidate,
+    GeocodeContentLevel,
     GeocodeGranularity,
     GeocodeRequest,
     GeocodeResult,
     GeocodeStatus,
+    GeocodeTextOrigin,
     GeocodingProvider,
     GeoPoint,
     OpeningPeriod,
@@ -339,6 +341,41 @@ def test_geocoding_result_source_matches_every_candidate() -> None:
             candidates=(make_geocode_candidate("city-1"),),
             source=make_source("different_source"),
         )
+
+
+def test_geocoding_request_preserves_room_for_ambiguity() -> None:
+    """A caller cannot request one candidate and erase an ambiguous outcome."""
+    assert GeocodeRequest(query="京都").accept_coordinates_only is False
+    with pytest.raises(ValidationError):
+        GeocodeRequest(query="京都", max_results=1)
+
+
+def test_coordinate_only_geocode_candidate_marks_user_text_and_missing_details() -> None:
+    """A licensed coordinate cache hit cannot masquerade as full provider text."""
+    candidate = GeocodeCandidate(
+        reference=make_reference("city-1"),
+        name_display="用户输入的京都",
+        formatted_address=None,
+        location=GeoPoint(latitude=35.0116, longitude=135.7681),
+        granularity=GeocodeGranularity.UNKNOWN,
+        content_level=GeocodeContentLevel.COORDINATES_ONLY,
+        text_origin=GeocodeTextOrigin.USER_INPUT,
+        source=make_source(),
+    )
+
+    assert candidate.formatted_address is None
+    assert candidate.content_level is GeocodeContentLevel.COORDINATES_ONLY
+    assert candidate.text_origin is GeocodeTextOrigin.USER_INPUT
+
+    for invalid_update in (
+        {"formatted_address": "供应商地址"},
+        {"granularity": GeocodeGranularity.CITY},
+        {"partial_match": True},
+        {"country_code": "JP"},
+        {"text_origin": GeocodeTextOrigin.PROVIDER},
+    ):
+        with pytest.raises(ValidationError):
+            GeocodeCandidate.model_validate({**candidate.model_dump(), **invalid_update})
 
 
 @pytest.mark.parametrize(

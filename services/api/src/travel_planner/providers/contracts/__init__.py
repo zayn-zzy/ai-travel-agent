@@ -21,10 +21,12 @@ from travel_planner.providers.contracts.currency import (
 from travel_planner.providers.contracts.errors import ProviderError, ProviderErrorKind
 from travel_planner.providers.contracts.geocoding import (
     GeocodeCandidate,
+    GeocodeContentLevel,
     GeocodeGranularity,
     GeocodeRequest,
     GeocodeResult,
     GeocodeStatus,
+    GeocodeTextOrigin,
     GeocodingProvider,
 )
 from travel_planner.providers.contracts.places import (
@@ -73,10 +75,12 @@ __all__ = [
     "GeoCircle",
     "GeoPoint",
     "GeocodeCandidate",
+    "GeocodeContentLevel",
     "GeocodeGranularity",
     "GeocodeRequest",
     "GeocodeResult",
     "GeocodeStatus",
+    "GeocodeTextOrigin",
     "GeocodingProvider",
     "LocaleCode",
     "OpeningPeriod",

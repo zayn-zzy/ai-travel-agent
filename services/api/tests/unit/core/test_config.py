@@ -24,6 +24,14 @@ def test_settings_read_namespaced_environment(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setenv("TRAVEL_PLANNER_COGNITO_JWKS_MAX_KEYS", "3")
     monkeypatch.setenv("TRAVEL_PLANNER_COGNITO_CLOCK_SKEW_SECONDS", "15")
     monkeypatch.setenv("TRAVEL_PLANNER_COGNITO_MAX_TOKEN_LIFETIME_SECONDS", "1800")
+    google_maps_api_key = "test-google-maps-key-0123456789"
+    monkeypatch.setenv("TRAVEL_PLANNER_GOOGLE_MAPS_API_KEY", google_maps_api_key)
+    monkeypatch.setenv("TRAVEL_PLANNER_GEOCODING_TIMEOUT_SECONDS", "2.5")
+    monkeypatch.setenv("TRAVEL_PLANNER_GEOCODING_CACHE_TTL_SECONDS", "600")
+    monkeypatch.setenv("TRAVEL_PLANNER_GEOCODING_RATE_LIMIT_REQUESTS", "40")
+    monkeypatch.setenv("TRAVEL_PLANNER_GEOCODING_RATE_LIMIT_WINDOW_SECONDS", "30")
+    monkeypatch.setenv("TRAVEL_PLANNER_GEOCODING_RATE_LIMIT_BURST", "4")
+    monkeypatch.setenv("TRAVEL_PLANNER_GEOCODING_REDIS_TIMEOUT_SECONDS", "0.75")
     monkeypatch.setenv(
         "TRAVEL_PLANNER_DATABASE_URL",
         "postgresql://api:database-password@postgres:5432/travel",
@@ -52,6 +60,14 @@ def test_settings_read_namespaced_environment(monkeypatch: pytest.MonkeyPatch) -
     assert settings.cognito_jwks_max_keys == 3
     assert settings.cognito_clock_skew_seconds == 15
     assert settings.cognito_max_token_lifetime_seconds == 1800
+    assert settings.google_maps_api_key is not None
+    assert settings.google_maps_api_key.get_secret_value() == google_maps_api_key
+    assert settings.geocoding_timeout_seconds == 2.5
+    assert settings.geocoding_cache_ttl_seconds == 600
+    assert settings.geocoding_rate_limit_requests == 40
+    assert settings.geocoding_rate_limit_window_seconds == 30
+    assert settings.geocoding_rate_limit_burst == 4
+    assert settings.geocoding_redis_timeout_seconds == 0.75
     assert settings.database_url.get_secret_value().endswith("@postgres:5432/travel")
     assert settings.database_pool_size == 7
     assert settings.database_max_overflow == 3
@@ -62,6 +78,7 @@ def test_settings_read_namespaced_environment(monkeypatch: pytest.MonkeyPatch) -
     assert settings.metrics_endpoint_enabled is False
     assert "database-password" not in repr(settings)
     assert "redis-password" not in repr(settings)
+    assert google_maps_api_key not in repr(settings)
 
 
 @pytest.mark.parametrize("api_prefix", ["api/v1", "/api/v1/"])
@@ -177,6 +194,49 @@ def test_settings_reject_unsafe_cognito_limits(
     """Network, cache, clock, and token-lifetime policy remains bounded."""
     with pytest.raises(ValidationError):
         Settings.model_validate({field_name: value})
+
+
+@pytest.mark.parametrize(
+    ("field_name", "value"),
+    [
+        ("geocoding_timeout_seconds", 0),
+        ("geocoding_timeout_seconds", 10.1),
+        ("geocoding_cache_ttl_seconds", 29),
+        ("geocoding_cache_ttl_seconds", 2_592_001),
+        ("geocoding_rate_limit_requests", 0),
+        ("geocoding_rate_limit_requests", 1_001),
+        ("geocoding_rate_limit_window_seconds", 0),
+        ("geocoding_rate_limit_window_seconds", 3_601),
+        ("geocoding_rate_limit_burst", 0),
+        ("geocoding_rate_limit_burst", 101),
+        ("geocoding_redis_timeout_seconds", 0),
+        ("geocoding_redis_timeout_seconds", 2.1),
+    ],
+)
+def test_settings_reject_unsafe_geocoding_limits(
+    field_name: str,
+    value: int | float,
+) -> None:
+    """Provider time, cache, and quota controls remain explicitly bounded."""
+    with pytest.raises(ValidationError):
+        Settings.model_validate({field_name: value})
+
+
+def test_settings_reject_invalid_geocoding_secrets_without_disclosure() -> None:
+    """Provider-key validation errors never disclose the rejected secret."""
+    for invalid_key in ("", "too-short", "valid-length-but-has-space 123"):
+        with pytest.raises(ValidationError, match="API key") as captured:
+            Settings.model_validate({"google_maps_api_key": invalid_key})
+
+        if invalid_key:
+            assert invalid_key not in str(captured.value)
+            assert invalid_key not in captured.value.json()
+
+
+def test_settings_reject_geocoding_burst_above_window_budget() -> None:
+    """A burst cannot spend more tokens than the configured whole-window quota."""
+    with pytest.raises(ValidationError, match="cannot exceed"):
+        Settings(geocoding_rate_limit_requests=4, geocoding_rate_limit_burst=5)
 
 
 @pytest.mark.parametrize(

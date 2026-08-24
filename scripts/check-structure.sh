@@ -16,6 +16,7 @@ required_directories=(
   services/api/src/travel_planner/auth
   services/api/src/travel_planner/domains/trips
   services/api/src/travel_planner/providers/contracts
+  services/api/src/travel_planner/providers/geocoding
   services/api/src/travel_planner/persistence
   services/api/migrations/versions
   services/api/tests
@@ -105,6 +106,13 @@ required_files=(
   services/api/src/travel_planner/providers/contracts/places.py
   services/api/src/travel_planner/providers/contracts/routing.py
   services/api/src/travel_planner/providers/contracts/weather.py
+  services/api/src/travel_planner/providers/geocoding/__init__.py
+  services/api/src/travel_planner/providers/geocoding/cache.py
+  services/api/src/travel_planner/providers/geocoding/factory.py
+  services/api/src/travel_planner/providers/geocoding/google.py
+  services/api/src/travel_planner/providers/geocoding/rate_limit.py
+  services/api/src/travel_planner/providers/google_maps.py
+  services/api/src/travel_planner/providers/telemetry.py
   services/api/tests/conftest.py
   services/api/tests/integration/api/__init__.py
   services/api/tests/integration/api/test_health.py
@@ -128,6 +136,7 @@ required_files=(
   services/api/tests/unit/persistence/test_models.py
   services/api/tests/unit/providers/test_architecture.py
   services/api/tests/unit/providers/test_contracts.py
+  services/api/tests/unit/providers/test_geocoding_adapter.py
   services/api/tests/unit/test_local_infrastructure.py
   services/api/tests/unit/test_application.py
   scripts/check-local-readiness.py
