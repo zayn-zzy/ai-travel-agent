@@ -45,7 +45,7 @@
 
 ### M2：外部数据与确定性能力
 
-- [ ] **T201 Provider 协议**：定义 Places、Weather、Geocoding、Routing、Currency DTO、错误分类和接口。验收：领域层无供应商特有类型。
+- [x] **T201 Provider 协议**：已定义严格、冻结且供应商无关的 Places、Weather、Geocoding、Routing、Currency Pydantic DTO 与异步结构化 Protocol；Places 覆盖 autocomplete 会话、文本/Nearby 搜索和显式详情结果，供应商调用及空结果统一携带 opaque reference、UTC 获取/过期时间和纯文本署名，预期的无结果/歧义/无路线/天气不可用使用显式状态，技术故障使用稳定错误分类及集中 retryability。验收：typed fake 覆盖五类协议，DTO 不变量测试和 AST 架构门禁阻止领域层导入 adapter、HTTP SDK 或供应商特有类型。（2026-08-24）
 - [ ] **T202 地理编码适配器**：实现目的地解析、候选消歧、缓存与限流。验收：成功、无结果、歧义、超时测试齐全。
 - [ ] **T203 地点搜索适配器**：实现分类搜索、详情归一化、来源和新鲜度。验收：去重且每个外部事实可追踪。
 - [ ] **T204 天气适配器**：实现预报与远期气候降级策略。验收：明确区分 forecast/climate normal/unavailable。

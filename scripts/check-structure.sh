@@ -15,6 +15,7 @@ required_directories=(
   services/api/src/travel_planner/api/dependencies
   services/api/src/travel_planner/auth
   services/api/src/travel_planner/domains/trips
+  services/api/src/travel_planner/providers/contracts
   services/api/src/travel_planner/persistence
   services/api/migrations/versions
   services/api/tests
@@ -23,6 +24,7 @@ required_directories=(
   services/api/tests/unit/core
   services/api/tests/unit/observability
   services/api/tests/unit/persistence
+  services/api/tests/unit/providers
   packages/api-client/src
   packages/api-client/src/generated
   packages/shared-config
@@ -95,6 +97,14 @@ required_files=(
   services/api/src/travel_planner/persistence/base.py
   services/api/src/travel_planner/persistence/database.py
   services/api/src/travel_planner/persistence/models.py
+  services/api/src/travel_planner/providers/contracts/__init__.py
+  services/api/src/travel_planner/providers/contracts/common.py
+  services/api/src/travel_planner/providers/contracts/currency.py
+  services/api/src/travel_planner/providers/contracts/errors.py
+  services/api/src/travel_planner/providers/contracts/geocoding.py
+  services/api/src/travel_planner/providers/contracts/places.py
+  services/api/src/travel_planner/providers/contracts/routing.py
+  services/api/src/travel_planner/providers/contracts/weather.py
   services/api/tests/conftest.py
   services/api/tests/integration/api/__init__.py
   services/api/tests/integration/api/test_health.py
@@ -116,6 +126,8 @@ required_files=(
   services/api/tests/unit/observability/test_worker.py
   services/api/tests/unit/persistence/test_database.py
   services/api/tests/unit/persistence/test_models.py
+  services/api/tests/unit/providers/test_architecture.py
+  services/api/tests/unit/providers/test_contracts.py
   services/api/tests/unit/test_local_infrastructure.py
   services/api/tests/unit/test_application.py
   scripts/check-local-readiness.py

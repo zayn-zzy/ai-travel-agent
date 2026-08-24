@@ -1,11 +1,13 @@
 # AI Travel Planner API
 
-FastAPI service for the M1 AI Travel Planner requirement-management slice. It
+FastAPI service for the M1 AI Travel Planner requirement-management slice and
+the T201 external-provider contract boundary. It
 contains real PostgreSQL/PostGIS and Redis probes, the T007 observability/error
 boundary, pooled SQLAlchemy transactions, reversible User/Trip migrations,
-Amazon Cognito access-token validation, and owner-scoped Trip use cases. Queue
-execution, external providers, Plan models, and Agent behavior remain excluded
-until their dedicated milestones.
+Amazon Cognito access-token validation, owner-scoped Trip use cases, and strict
+provider-neutral DTOs and Protocol ports. Queue execution, real provider
+adapters, Plan models, and Agent behavior remain excluded until their dedicated
+milestones.
 
 ## Requirements
 
@@ -146,6 +148,29 @@ make VENV=services/api/.venv contract-check
 The first check compares application OpenAPI to the JSON snapshot; the second
 compares that snapshot to `packages/api-client/src/generated/schema.ts`.
 
+## Provider contracts
+
+`travel_planner.providers.contracts` exposes the five async ports
+`PlacesProvider`, `WeatherProvider`, `GeocodingProvider`, `RoutingProvider`, and
+`CurrencyProvider`. Their strict frozen Pydantic DTOs use only normalized
+coordinates, local dates/IANA timezones, UTC source timestamps, integer route
+measurements, and Decimal exchange rates. External identifiers remain opaque
+and every returned fact carries a finite freshness window and safe attribution.
+Places supports autocomplete with an application-owned UUID session, text
+search, location/category nearby search, and explicit details lookup outcomes;
+adapters translate the logical session into any supplier-specific token.
+
+Expected negative outcomes are data: geocoding returns matched/ambiguous/no
+result, place details return found/not found, route cells return route found/no
+route/unavailable, and weather returns forecast/climate normal/unavailable.
+Provider-originated empty results retain result-level freshness metadata for
+negative caching; the locally rejected outside-forecast-window state has no
+fabricated source. `ProviderError` is reserved for technical failures and
+derives retryability centrally from its stable category. Contracts never carry
+raw responses or SDK objects. T201 performs no network calls and adds no
+timeout, cache, quota, or retry implementation; those belong to the T202–T205
+adapters.
+
 ## Observability contract
 
 Every HTTP response includes `X-Request-ID`, `X-Trace-ID`, and a W3C
@@ -201,7 +226,9 @@ administrative disposable test database.
 - `api/`: HTTP routers, FastAPI dependencies, and Pydantic API schemas.
 - `core/`: environment-backed configuration and future cross-cutting policy.
 - `domains/trips/`: owner-scoped repositories and deterministic Trip use cases.
-- `providers/`: adapters for external services; provider DTOs stay out of domains.
+- `providers/contracts/`: provider-neutral DTOs, errors, and structural ports;
+  `providers/` outside that package contains future adapters. Provider DTOs and
+  adapter imports stay out of domains.
 - `persistence/`: declarative User/Trip mappings, pooled engine/session factory,
   and the request transaction boundary.
 - `jobs/` and `agents/`: asynchronous planning and Agent orchestration added in

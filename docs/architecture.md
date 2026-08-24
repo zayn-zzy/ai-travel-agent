@@ -102,7 +102,24 @@ Redis 是建议的基础设施补充，用于任务队列、短期缓存和限�
 
 ### 3.3 外部供应商适配层
 
-定义 `PlacesProvider`、`WeatherProvider`、`GeocodingProvider`、`RoutingProvider` 和 `CurrencyProvider` 协议。领域层只接触标准 DTO。供应商响应以有限期限缓存，并保存 provider、外部 ID、获取时间和许可要求。具体供应商在实现阶段按覆盖地区、成本、限额和许可选择。
+定义 `PlacesProvider`、`WeatherProvider`、`GeocodingProvider`、`RoutingProvider` 和 `CurrencyProvider` 协议。边界调用者只接触标准 DTO，领域实体不依赖 provider contract 或 adapter。供应商响应以有限期限缓存，并保存 provider、外部 ID、获取时间和许可要求。具体供应商在实现阶段按覆盖地区、成本、限额和许可选择。
+
+T201 将上述端口冻结在 `travel_planner.providers.contracts`：请求与结果是严格、不可变、
+`extra=forbid` 的 Pydantic DTO，协议只接收单一标准请求并异步返回标准结果。坐标统一为 WGS84，
+时间统一为 UTC aware datetime 或明确的目的地本地日期/时区，汇率使用正的 `Decimal`，路线矩阵
+使用调用方 waypoint ID 和完整笛卡尔结果。任何外部事实都携带 provider ID、获取/过期时间与
+安全纯文本署名，不保存 raw provider payload。
+
+Places 端口同时表达带逻辑 UUID 会话的 autocomplete、文本搜索、位置加分类的 nearby 搜索和
+详情查询；会话 ID 由应用生成，adapter 负责转换为供应商 token。搜索、联想、地理编码和详情的
+空/不存在结果也携带结果级来源与过期时间，以支持可审计负缓存。天气的 `no_coverage` 携带来源，
+而请求日期本地判定为 `outside_supported_window` 时不伪造 provider 来源。
+
+无地点、目的地歧义、无路线以及 forecast/climate normal/unavailable 是可枚举的正常结果；
+认证、权限、限流、配额、超时、服务不可用、不支持和无效响应使用 `ProviderErrorKind`。只有
+`rate_limited`、`timeout`、`unavailable` 默认可重试，具体 adapter 不得自行改变分类。真实 SDK、
+HTTP client、timeout、缓存、限流和 telemetry 实现在 T202–T205 的 adapter 中；`domains/` 不得
+导入 adapter、HTTP SDK 或供应商命名类型。
 
 ## 4. 建议目录结构
 
