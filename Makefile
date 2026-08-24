@@ -6,8 +6,10 @@ VENV ?= .venv
 DOCKER ?= docker
 API_DIR := services/api
 COMPOSE := $(DOCKER) compose
+DB_UPGRADE_TARGET ?= head
+DB_DOWNGRADE_TARGET ?= -1
 
-.PHONY: help bootstrap install-web install-api dev-web dev-api infra-up infra-check infra-status infra-down build lint lint-api typecheck typecheck-api test test-api check check-ci check-api structure clean _require-docker
+.PHONY: help bootstrap install-web install-api dev-web dev-api db-upgrade db-downgrade db-current infra-up infra-check infra-status infra-down api-types-generate contract-check build lint lint-api typecheck typecheck-api test test-api check check-ci check-api structure clean _require-docker
 
 help: ## Show available commands.
 	@awk 'BEGIN {FS = ":.*## "; printf "Usage: make <target>\n\nTargets:\n"} /^[a-zA-Z_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -31,6 +33,15 @@ dev-web: ## Start the Next.js development server.
 
 dev-api: ## Start the FastAPI development server.
 	$(VENV)/bin/python -m uvicorn travel_planner.main:app --app-dir $(API_DIR)/src --reload
+
+db-upgrade: ## Upgrade the configured database (DB_UPGRADE_TARGET defaults to head).
+	$(VENV)/bin/alembic -c $(API_DIR)/alembic.ini upgrade $(DB_UPGRADE_TARGET)
+
+db-downgrade: ## Downgrade the configured database (DB_DOWNGRADE_TARGET defaults to -1).
+	$(VENV)/bin/alembic -c $(API_DIR)/alembic.ini downgrade $(DB_DOWNGRADE_TARGET)
+
+db-current: ## Show the configured database migration revision.
+	$(VENV)/bin/alembic -c $(API_DIR)/alembic.ini current
 
 _require-docker:
 	@command -v $(DOCKER) >/dev/null 2>&1 || { \
@@ -60,6 +71,14 @@ infra-status: _require-docker ## Show local container and health status.
 infra-down: _require-docker ## Stop local containers without deleting database or Redis data.
 	$(COMPOSE) down --remove-orphans
 
+api-types-generate: ## Export OpenAPI and regenerate the TypeScript API client.
+	$(VENV)/bin/python scripts/export-openapi.py
+	$(PNPM) --filter @ai-travel/api-client generate
+
+contract-check: ## Fail when OpenAPI or generated TypeScript types have drifted.
+	$(VENV)/bin/python scripts/export-openapi.py --check
+	$(PNPM) --filter @ai-travel/api-client check:generated
+
 build: ## Build every package that exposes a build script.
 	$(PNPM) --recursive --if-present build
 
@@ -85,9 +104,9 @@ test-api: ## Run backend tests using the service pytest configuration.
 structure: ## Verify the monorepo skeleton and configuration boundaries.
 	bash scripts/check-structure.sh
 
-check: structure lint typecheck test build ## Run all local quality gates.
+check: structure lint typecheck test contract-check build ## Run all local quality gates.
 
-check-ci: structure lint typecheck test ## Run the local equivalent of the required CI quality gates.
+check-ci: structure lint typecheck test contract-check ## Run the local equivalent of the required CI quality gates.
 
 check-api: lint-api typecheck-api test-api ## Run all backend quality gates.
 

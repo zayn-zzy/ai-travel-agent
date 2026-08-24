@@ -5,8 +5,8 @@
   "type": "module",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
     }
   },
   "files": [
@@ -14,10 +14,16 @@
   ],
   "scripts": {
     "build": "tsc --project tsconfig.json",
+    "check:generated": "node scripts/generate-openapi.mjs --check",
     "clean": "rm -rf dist tsconfig.tsbuildinfo",
-    "typecheck": "tsc --project tsconfig.json --noEmit"
+    "generate": "node scripts/generate-openapi.mjs",
+    "typecheck": "node scripts/generate-openapi.mjs --check && tsc --project tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "openapi-fetch": "^0.17.0"
   },
   "devDependencies": {
+    "openapi-typescript": "^7.13.0",
     "typescript": "^5.9.2"
   }
 }

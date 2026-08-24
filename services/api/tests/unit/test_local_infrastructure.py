@@ -61,4 +61,19 @@ def test_api_container_uses_restricted_runtime_defaults() -> None:
     assert api["cap_drop"] == ["ALL"]
     assert api["security_opt"] == ["no-new-privileges:true"]
     assert "@postgres:5432/" in cast("str", environment["TRAVEL_PLANNER_DATABASE_URL"])
+    assert environment["TRAVEL_PLANNER_DATABASE_POOL_SIZE"] == (
+        "${TRAVEL_PLANNER_DATABASE_POOL_SIZE:-5}"
+    )
+    assert environment["TRAVEL_PLANNER_DATABASE_MAX_OVERFLOW"] == (
+        "${TRAVEL_PLANNER_DATABASE_MAX_OVERFLOW:-5}"
+    )
     assert "@redis:6379/0" in cast("str", environment["TRAVEL_PLANNER_REDIS_URL"])
+
+
+def test_api_image_contains_migration_runtime_without_running_it_on_startup() -> None:
+    """The deployment image can migrate explicitly but API replicas never race migrations."""
+    dockerfile = (REPOSITORY_ROOT / "services" / "api" / "Dockerfile").read_text()
+
+    assert "COPY alembic.ini ./" in dockerfile
+    assert "COPY migrations ./migrations" in dockerfile
+    assert "alembic" not in dockerfile.split("CMD", maxsplit=1)[1]

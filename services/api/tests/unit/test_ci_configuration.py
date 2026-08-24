@@ -71,6 +71,12 @@ def test_ci_covers_frontend_backend_and_full_history_secret_scan() -> None:
     assert "uv sync --directory services/api --frozen --extra dev" in backend_commands
     assert "make VENV=services/api/.venv check-api" in backend_commands
     assert any("enable-cache" in as_mapping(step.get("with", {})) for step in job_steps(backend))
+    backend_services = as_mapping(backend["services"])
+    postgres = as_mapping(backend_services["postgres"])
+    assert postgres["image"] == "postgis/postgis:17-3.5"
+    assert "pg_isready" in cast("str", postgres["options"])
+    backend_environment = as_mapping(backend["env"])
+    assert "TRAVEL_PLANNER_MIGRATION_TEST_DATABASE_URL" in backend_environment
 
     secret_steps = job_steps(secret_scan)
     checkout = next(

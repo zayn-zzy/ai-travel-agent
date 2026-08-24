@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from functools import lru_cache
 from typing import ClassVar, Literal
 
@@ -11,6 +12,7 @@ from pydantic import (
     RedisDsn,
     SecretStr,
     TypeAdapter,
+    ValidationError,
     field_validator,
     model_validator,
 )
@@ -20,6 +22,12 @@ LOCAL_DATABASE_URL = (
     "postgresql://travel_planner:local_postgres_change_me@127.0.0.1:5432/travel_planner"
 )
 LOCAL_REDIS_URL = "redis://:local_redis_change_me@127.0.0.1:6379/0"
+LOCAL_COGNITO_ISSUER = "https://cognito-idp.ap-northeast-1.amazonaws.com/ap-northeast-1_LOCALTEST"
+LOCAL_COGNITO_AUDIENCE = "localpublicappclientid"
+_COGNITO_ISSUER_PATTERN = re.compile(
+    r"^https://cognito-idp\.[a-z0-9-]+\.amazonaws\.com/[A-Za-z0-9_-]{1,128}$"
+)
+_COGNITO_AUDIENCE_PATTERN = re.compile(r"^[A-Za-z0-9]{1,128}$")
 
 
 class Settings(BaseSettings):
@@ -28,21 +36,69 @@ class Settings(BaseSettings):
     model_config: ClassVar[SettingsConfigDict] = SettingsConfigDict(
         env_prefix="TRAVEL_PLANNER_",
         extra="ignore",
+        hide_input_in_errors=True,
     )
 
     app_name: str = "AI Travel Planner API"
+    service_name: str = Field(
+        default="travel-planner-api",
+        pattern=r"^[a-z][a-z0-9-]{1,62}[a-z0-9]$",
+    )
     environment: Literal["development", "test", "staging", "production"] = "development"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+    metrics_enabled: bool | None = None
     api_prefix: str = Field(default="/api/v1", pattern=r"^/.*[^/]$")
+    cognito_issuer: str | None = None
+    cognito_audience: str | None = None
+    cognito_jwks_timeout_seconds: float = Field(default=2.0, gt=0, le=5)
+    cognito_jwks_cache_ttl_seconds: int = Field(default=300, ge=30, le=3600)
+    cognito_jwks_refresh_cooldown_seconds: float = Field(default=5.0, ge=1, le=60)
+    cognito_jwks_max_keys: int = Field(default=4, ge=1, le=8)
+    cognito_clock_skew_seconds: int = Field(default=30, ge=0, le=120)
+    cognito_max_token_lifetime_seconds: int = Field(default=3600, ge=300, le=3600)
     database_url: SecretStr = Field(default=SecretStr(LOCAL_DATABASE_URL))
+    database_pool_size: int = Field(default=5, ge=1, le=20)
+    database_max_overflow: int = Field(default=5, ge=0, le=20)
+    database_pool_timeout_seconds: float = Field(default=5.0, gt=0, le=30)
+    database_pool_recycle_seconds: int = Field(default=1800, ge=30, le=3600)
     redis_url: SecretStr = Field(default=SecretStr(LOCAL_REDIS_URL))
     readiness_timeout_seconds: float = Field(default=2.0, gt=0, le=10)
+
+    @property
+    def metrics_endpoint_enabled(self) -> bool:
+        """Default metrics on locally and off in deployed environments."""
+        if self.metrics_enabled is not None:
+            return self.metrics_enabled
+        return self.environment in {"development", "test"}
+
+    @property
+    def cognito_jwks_url(self) -> str | None:
+        """Return the fixed Cognito JWKS endpoint derived from the trusted issuer."""
+        if self.cognito_issuer is None:
+            return None
+        return f"{self.cognito_issuer}/.well-known/jwks.json"
+
+    @model_validator(mode="before")
+    @classmethod
+    def mask_dependency_url_inputs(cls, data: object) -> object:
+        """Wrap raw URL strings before any validator can include them in errors."""
+        if not isinstance(data, dict):
+            return data
+        masked_data = dict(data)
+        for field_name in ("database_url", "redis_url"):
+            value = masked_data.get(field_name)
+            if isinstance(value, str):
+                masked_data[field_name] = SecretStr(value)
+        return masked_data
 
     @field_validator("database_url")
     @classmethod
     def validate_database_url(cls, value: SecretStr) -> SecretStr:
         """Require a PostgreSQL-compatible URL while retaining secret masking."""
-        dsn = TypeAdapter(PostgresDsn).validate_python(value.get_secret_value())
+        try:
+            dsn = TypeAdapter(PostgresDsn).validate_python(value.get_secret_value())
+        except ValidationError:
+            raise ValueError("database URL must be a valid PostgreSQL DSN") from None
         if dsn.scheme not in {"postgres", "postgresql"}:
             raise ValueError("database URL must use the postgres or postgresql scheme")
         return value
@@ -51,7 +107,26 @@ class Settings(BaseSettings):
     @classmethod
     def validate_redis_url(cls, value: SecretStr) -> SecretStr:
         """Require a Redis-compatible URL while retaining secret masking."""
-        TypeAdapter(RedisDsn).validate_python(value.get_secret_value())
+        try:
+            TypeAdapter(RedisDsn).validate_python(value.get_secret_value())
+        except ValidationError:
+            raise ValueError("redis URL must be a valid Redis DSN") from None
+        return value
+
+    @field_validator("cognito_issuer")
+    @classmethod
+    def validate_cognito_issuer(cls, value: str | None) -> str | None:
+        """Allow only HTTPS Amazon Cognito user-pool issuers."""
+        if value is not None and _COGNITO_ISSUER_PATTERN.fullmatch(value) is None:
+            raise ValueError("Cognito issuer must be an AWS user-pool HTTPS URL")
+        return value
+
+    @field_validator("cognito_audience")
+    @classmethod
+    def validate_cognito_audience(cls, value: str | None) -> str | None:
+        """Require the public Cognito app-client identifier grammar."""
+        if value is not None and _COGNITO_AUDIENCE_PATTERN.fullmatch(value) is None:
+            raise ValueError("Cognito audience must be an app-client identifier")
         return value
 
     @model_validator(mode="after")
@@ -62,6 +137,22 @@ class Settings(BaseSettings):
             or self.redis_url.get_secret_value() == LOCAL_REDIS_URL
         ):
             raise ValueError("staging and production require non-local dependency URLs")
+        return self
+
+    @model_validator(mode="after")
+    def require_complete_cognito_configuration(self) -> Settings:
+        """Fail closed when Cognito is partial, absent, or placeholder-only in deployment."""
+        if (self.cognito_issuer is None) != (self.cognito_audience is None):
+            raise ValueError("Cognito issuer and audience must be configured together")
+        if self.cognito_jwks_refresh_cooldown_seconds > self.cognito_jwks_cache_ttl_seconds:
+            raise ValueError("Cognito JWKS refresh cooldown cannot exceed its cache TTL")
+        if self.environment in {"staging", "production"} and (
+            self.cognito_issuer is None
+            or self.cognito_audience is None
+            or self.cognito_issuer == LOCAL_COGNITO_ISSUER
+            or self.cognito_audience == LOCAL_COGNITO_AUDIENCE
+        ):
+            raise ValueError("staging and production require non-placeholder Cognito settings")
         return self
 
 

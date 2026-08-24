@@ -7,6 +7,8 @@ Before changing code, read:
 - `docs/architecture.md`
 - `docs/development-plan.md`
 - applicable decisions under `docs/adr/`
+- `docs/observability.md` when changing HTTP, errors, jobs, logging, metrics,
+  or tracing
 
 When a nested directory contains another `AGENTS.md`, follow both files; the
 nearest file takes precedence for that subtree.
@@ -32,6 +34,15 @@ nearest file takes precedence for that subtree.
     models.
 11. At task completion, report changed files, the core implementation, test
     results, and the recommended next task.
+12. Preserve the T007 correlation contract: enqueue `CorrelationCarrier`, run
+    worker handlers through `run_observed_worker`, and return RFC 9457 errors.
+13. Prometheus labels must remain bounded. Never use request, trace, job, user,
+    destination, provider, raw-path, or exception values as labels.
+14. HTTP server spans use the T007 attribute allowlist only: method, matched
+    route template, and response status. Do not capture query strings, headers,
+    client addresses, raw path values, exception events, or exception messages.
+15. Worker callers must use `WorkerOperation`; adding an operation requires a
+    reviewed enum member and bounded-label test.
 
 ## Project layout
 

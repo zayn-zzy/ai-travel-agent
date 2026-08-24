@@ -31,17 +31,17 @@
 - [x] **T004 初始化后端**：已配置 FastAPI application factory、Hatchling Python 包、环境 Settings、Ruff/mypy/pytest、源码与 unit/integration 测试分层，以及可扩展的 health/readiness dependencies。验收：`make check-api` 全部通过（10 tests），真实 Uvicorn 请求下 `/health/live` 与 `/health/ready` 均返回 HTTP 200，依赖不可用时 readiness 返回 HTTP 503。（2026-08-19）
 - [x] **T005 本地基础设施**：已实现 PostgreSQL 17 + PostGIS 3.5、带认证 Redis 7.2、非 root API 镜像、安全本地变量模板、Compose 健康依赖、真实并发 readiness 探针、Docker-independent 测试及 [AWS 东京区成本基线](costs/aws-tokyo-mvp-estimate.md)。验收：`make check-api` 通过（30 tests），Compose 契约与结构检查通过；[GitHub-hosted Local Infrastructure CI](https://github.com/zayn-zzy/ai-travel-agent/actions/runs/32339408219) 已成功构建并启动完整栈，API readiness、PostGIS 查询、认证 Redis PING 和资源清理均通过。（2026-08-20）
 - [x] **T006 CI 基线**：已建立无路径过滤的统一 CI，执行前后端 lint、类型检查、测试、锁文件安装与依赖缓存，并扫描完整 Git 历史中的 secrets；`Required checks` 以 fail-closed 方式聚合所有门禁。验收：[失败演练](https://github.com/zayn-zzy/ai-travel-agent/actions/runs/32347857383)使 PR 合并状态变为 `unstable`，回滚后的[恢复运行](https://github.com/zayn-zzy/ai-travel-agent/actions/runs/32348000394)全部通过并恢复为 `clean`；默认分支的 active ruleset 严格要求该聚合检查。（2026-08-20）
-- [ ] **T007 可观测性基线**：结构化日志、request/trace ID、错误边界和基础指标。验收：一次请求可跨 API 与 worker 关联。
+- [x] **T007 可观测性基线**：已实现单行 JSON 日志、W3C `traceparent` 与安全 request ID、API/Next.js 错误边界、按应用隔离的低基数 Prometheus 指标，以及可供 T301 复用的严格 correlation carrier/worker wrapper。API span 只保留方法、路由模板和状态白名单，校验/异常内容不会进入响应、日志或 span；部署环境默认不注册 metrics endpoint。验收：确定性集成测试将 HTTP 上下文经 JSON 序列化后在已清空的执行上下文中恢复，验证独立 API/worker provider 的 request/trace ID 相同、span ID 不同且 worker parent 指向 API span；前端 lint/typecheck/test 与后端 Ruff/strict mypy/67 tests 均通过。（2026-08-20）
 
 ### M1：需求与持久化
 
-- [ ] **T101 数据库基础**：接入 SQLAlchemy、Alembic、连接池和事务边界。验收：升级/降级迁移在空库通过。
-- [ ] **T102 核心旅行模型**：实现 User、Trip、Participant、Preference 及约束迁移。验收：模型约束、金额和日期单测通过。
-- [ ] **T103 认证与授权**：集成选定身份方案，实现当前用户依赖和对象级权限。验收：跨用户访问被拒绝，关键路径有安全测试。
-- [ ] **T104 Trip API**：实现创建、列表、详情、修改、归档和 RFC 9457 错误。验收：OpenAPI 与 API 集成测试通过。
-- [ ] **T105 API 类型生成**：从 OpenAPI 生成 TypeScript client 并加入契约漂移检查。验收：前端不手写核心 DTO。
-- [ ] **T106 旅行需求表单**：实现目的地、日期、预算、人数、偏好和特殊要求的分步表单。验收：键盘可用、移动端可用、客户端/服务端错误一致。
-- [ ] **T107 需求确认页**：展示结构化约束、预算口径和待确认信息。验收：用户可返回修改并正确保留数据。
+- [x] **T101 数据库基础**：已接入 SQLAlchemy 2 异步引擎与 psycopg3 有界连接池、响应发送前完成的 session 事务边界、独立 `NullPool` Alembic 环境及无领域表的可逆 baseline revision；readiness 复用应用池，镜像与 Makefile 提供显式迁移入口。验收：确定性测试在全新 SQLite 库执行 `upgrade head → downgrade base → upgrade head`，Required Backend CI 在唯一临时 PostgreSQL + PostGIS 库执行相同往返，并验证真实事务提交/回滚。（2026-08-24）
+- [x] **T102 核心旅行模型**：已实现 `User`、`Trip`、`TripParticipant`、`TripPreference` SQLAlchemy 映射和可逆 `0002_core_travel_models` 迁移；数据库与 API 双层约束覆盖 31 个自然日、20 人、整数最小货币单位、币种格式、分组/偏好唯一性、生命周期与 revision。验收：模型/Schema 金额、日期、人数和唯一性单测及空 SQLite `upgrade → downgrade → upgrade` 通过；PostgreSQL 往返继续由 Required Backend CI 在唯一空库执行。（2026-08-24）
+- [x] **T103 认证与授权**：已接入 Amazon Cognito User Pools；Next.js 使用 state + S256 PKCE 建立一小时内的 HttpOnly/SameSite 会话，FastAPI 本地验证 Cognito access-token 的 RS256 签名、issuer、`client_id`、`token_use` 和时间声明，并按不可变 `sub` 建立当前用户。所有 Trip 查询均带内部 owner ID，跨用户读写/归档统一隐藏为 404。验收：JWT/JWKS 失败关闭、PKCE/cookie、401、当前用户与跨用户隔离安全测试通过。（2026-08-24）
+- [x] **T104 Trip API**：已实现创建、游标列表、详情、带 revision 的修改和幂等归档；嵌套人员/偏好在同一请求事务中替换，归档后禁止修改。错误统一为安全化 RFC 9457 `application/problem+json`。验收：完整生命周期、陈旧 revision 不落库、跨用户隔离、归档和 OpenAPI 集成测试通过。（2026-08-24）
+- [x] **T105 API 类型生成**：已从离线、确定性的 FastAPI OpenAPI 快照生成 `openapi-typescript` schema 和 `openapi-fetch` client；后端源代码→`openapi.json` 与 `openapi.json`→TypeScript 两段漂移检查均进入 Make、CI 和类型检查。验收：Web 的 `TripCreate`、`TripResponse`、Problem Details 和提交 client 全部源于生成包，无手写核心 DTO。（2026-08-24）
+- [x] **T106 旅行需求表单**：已实现目的地/日期/时区、预算/币种/人数、节奏/偏好/特殊要求三步表单；语义化 fieldset/label、错误摘要、焦点恢复、44px 级触控目标和单列移动布局支持键盘与小屏。客户端镜像 API 的日期、金额、人数、唯一性和长度边界；服务端 422 遵守 T007，仅映射为安全表单级错误。验收：焦点稳定、原生表单提交、响应式类、边界校验和真实安全化错误测试通过。（2026-08-24）
+- [x] **T107 需求确认页**：已展示结构化日期、人员、偏好/硬约束、特殊要求、整数最小单位预算口径及地点消歧等待确认信息；草稿以版本化 `sessionStorage` 保留，真实编辑链接恢复相应步骤，清空会替换回新表单，成功后阻止重复创建。验收：返回修改保留、清空、成功/401/422/网络状态和移动确认布局测试通过。（2026-08-24）
 
 ### M2：外部数据与确定性能力
 
@@ -84,11 +84,11 @@
 - [ ] **T501 Agent eval 数据集**：覆盖不同地区、预算、天气、儿童/老人、无障碍、饮食、注入和供应商失败。验收：版本化数据集和可重复 runner。
 - [ ] **T502 质量门槛**：定义约束满足率、引用覆盖率、路线合理性、预算误差和重规划保持率阈值。验收：CI/staging 报告可比较基线。
 - [ ] **T503 性能与成本测试**：测 API、队列并发、第三方限额、token 与单计划成本。验收：达到确定的 SLO 和预算上限。
-- [ ] **T504 安全加固**：威胁建模、速率限制、CSRF/CORS、日志脱敏、依赖/镜像扫描。验收：高危问题关闭并记录残余风险。
+- [ ] **T504 安全加固**：威胁建模、速率限制、CSRF/CORS、Trip 创建 `Idempotency-Key`、日志脱敏、依赖/镜像扫描。验收：高危问题关闭并记录残余风险，网络重试不会重复创建 Trip。
 - [ ] **T505 隐私与数据生命周期**：实现导出、删除、匿名化、备份和留存任务。验收：staging 完成恢复及删除演练。
 - [ ] **T506 故障与降级测试**：注入 provider、Redis、模型和数据库故障。验收：错误可恢复，不发布半成品版本。
 - [ ] **T507 部署流水线**：staging/production、迁移、回滚、健康检查和 secret manager。验收：从主干可审计部署并完成回滚演练。
-- [ ] **T508 上线观测**：仪表盘、告警、runbook 与成本告警。验收：核心 SLO/错误/成本均有负责人和处理步骤。
+- [ ] **T508 上线观测**：接入受控 collector/exporter、采样，落实 T505 定义的观测数据留存策略，并建立仪表盘、告警、runbook 与成本告警。验收：隐私 attribute 白名单回归测试保持通过，核心 SLO/错误/成本均有负责人和处理步骤。
 - [ ] **T509 无障碍与浏览器验收**：键盘、读屏、对比度、主流移动/桌面浏览器。验收：关键流程满足约定的 WCAG 等级。
 
 ## 4. 依赖关系与推荐执行顺序

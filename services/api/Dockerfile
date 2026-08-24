@@ -15,6 +15,9 @@ COPY src ./src
 
 RUN python -m pip install .
 
+COPY alembic.ini ./
+COPY migrations ./migrations
+
 USER 10001:10001
 
 EXPOSE 8000

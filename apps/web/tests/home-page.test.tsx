@@ -13,6 +13,10 @@ describe("HomePage", () => {
     });
 
     expect(heading.textContent).toBe("AI Travel Planner");
-    expect(screen.getByText("工程骨架已就绪")).toBeTruthy();
+    expect(screen.getByText("日本自由行需求助手")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "登录并创建旅行需求" }).getAttribute("href")).toBe(
+      "/api/auth/login",
+    );
+    expect(screen.getByRole("link", { name: "先填写本地草稿" })).toBeTruthy();
   });
 });

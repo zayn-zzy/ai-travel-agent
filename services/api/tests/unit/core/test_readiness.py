@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+from typing import cast
+from unittest.mock import MagicMock
 
 import pytest
 from pydantic import SecretStr
@@ -9,6 +11,7 @@ from pydantic import SecretStr
 from travel_planner.api.schemas.health import ReadinessStatus
 from travel_planner.core import readiness
 from travel_planner.core.config import Settings
+from travel_planner.persistence.database import Database
 
 
 @pytest.mark.parametrize(
@@ -26,9 +29,14 @@ def test_collect_readiness_checks_preserves_each_dependency_status(
     redis_status: ReadinessStatus,
 ) -> None:
     """The aggregate result never drops or disguises a required dependency."""
+    database = cast("Database", MagicMock(spec=Database))
 
-    async def postgresql_probe(settings: Settings) -> ReadinessStatus:
-        assert settings.environment == "test"
+    async def postgresql_probe(
+        received_database: Database,
+        timeout_seconds: float,
+    ) -> ReadinessStatus:
+        assert received_database is database
+        assert timeout_seconds == 2.0
         return postgresql_status
 
     async def redis_probe(settings: Settings) -> ReadinessStatus:
@@ -38,7 +46,7 @@ def test_collect_readiness_checks_preserves_each_dependency_status(
     monkeypatch.setattr(readiness, "check_postgresql", postgresql_probe)
     monkeypatch.setattr(readiness, "check_redis", redis_probe)
 
-    checks = asyncio.run(readiness.collect_readiness_checks(Settings(environment="test")))
+    checks = asyncio.run(readiness.collect_readiness_checks(Settings(environment="test"), database))
 
     assert checks == {"postgresql": postgresql_status, "redis": redis_status}
 
@@ -47,6 +55,7 @@ def test_collect_readiness_checks_runs_probes_concurrently(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A slow dependency does not delay starting the other dependency probe."""
+    database = cast("Database", MagicMock(spec=Database))
 
     async def exercise() -> dict[str, ReadinessStatus]:
         both_started = asyncio.Event()
@@ -59,7 +68,12 @@ def test_collect_readiness_checks_runs_probes_concurrently(
             await both_started.wait()
             return "ready"
 
-        async def postgresql_probe(settings: Settings) -> ReadinessStatus:
+        async def postgresql_probe(
+            received_database: Database,
+            timeout_seconds: float,
+        ) -> ReadinessStatus:
+            assert received_database is database
+            assert timeout_seconds == 2.0
             return await wait_for_peer("postgresql")
 
         async def redis_probe(settings: Settings) -> ReadinessStatus:
@@ -68,7 +82,7 @@ def test_collect_readiness_checks_runs_probes_concurrently(
         monkeypatch.setattr(readiness, "check_postgresql", postgresql_probe)
         monkeypatch.setattr(readiness, "check_redis", redis_probe)
         return await asyncio.wait_for(
-            readiness.collect_readiness_checks(Settings(environment="test")),
+            readiness.collect_readiness_checks(Settings(environment="test"), database),
             timeout=0.25,
         )
 
@@ -80,14 +94,14 @@ def test_postgresql_probe_timeout_becomes_not_ready(
 ) -> None:
     """A stalled database is bounded and mapped to the public status."""
 
-    async def stalled_probe(database_url: str) -> None:
-        assert database_url.startswith("postgresql://")
+    database = cast("Database", MagicMock(spec=Database))
+
+    async def stalled_probe(received_database: Database) -> None:
+        assert received_database is database
         await asyncio.Event().wait()
 
     monkeypatch.setattr(readiness, "_probe_postgresql", stalled_probe)
-    settings = Settings(environment="test", readiness_timeout_seconds=0.01)
-
-    assert asyncio.run(readiness.check_postgresql(settings)) == "not_ready"
+    assert asyncio.run(readiness.check_postgresql(database, 0.01)) == "not_ready"
 
 
 def test_redis_probe_error_is_sanitized(

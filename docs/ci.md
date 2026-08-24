@@ -9,12 +9,14 @@ has no path filters, so its merge check is always reported.
 
 | Job | Gate | Reproducibility and cache boundary |
 |---|---|---|
-| `Frontend` | workspace ESLint, TypeScript typecheck, and Vitest | Node comes from `.nvmrc`; pnpm comes from `packageManager`; installation uses `pnpm-lock.yaml` with `--frozen-lockfile`; only the content-addressed pnpm store is cached |
-| `Backend` | Ruff lint/format, strict mypy, and pytest | Python 3.12; uv 0.12.5; installation uses `services/api/uv.lock` with `--frozen`; uv's download/build cache is keyed by the lockfile |
+| `Frontend` | workspace ESLint, TypeScript typecheck, Vitest, and generated-client drift check | Node comes from `.nvmrc`; pnpm comes from `packageManager`; installation uses `pnpm-lock.yaml` with `--frozen-lockfile`; only the content-addressed pnpm store is cached |
+| `Backend` | Ruff lint/format, strict mypy, pytest, committed OpenAPI check, and an Alembic round trip on a unique empty PostgreSQL database | Python 3.12; uv 0.12.5; PostGIS 17/3.5 service; installation uses `services/api/uv.lock` with `--frozen`; uv's download/build cache is keyed by the lockfile |
 | `Secret scan` | Gitleaks over the complete Git history | Gitleaks CLI image v8.30.1 is pinned by image digest; checkout uses `fetch-depth: 0`; findings are redacted and fail the job |
 | `Required checks` | fail-closed result aggregation | runs with `always()` and succeeds only when all three jobs above succeed |
 
-The Compose workflow remains a path-filtered, additional integration check. Do
+The Compose workflow remains a path-filtered, additional integration check. It
+also exercises `upgrade head → downgrade base → upgrade head` through the built
+API image against the local PostGIS service. Do
 not configure `Compose readiness` as a globally required check: a documentation-
 only pull request legitimately does not create that check.
 
@@ -39,6 +41,33 @@ For a clean backend install from the committed lockfile:
 uv sync --directory services/api --frozen --extra dev
 make VENV=services/api/.venv check-api
 ```
+
+## OpenAPI contract drift
+
+The API contract has two committed stages and both must remain current:
+
+```text
+FastAPI application → services/api/openapi.json
+                    → packages/api-client/src/generated/schema.ts
+```
+
+`scripts/export-openapi.py --check` constructs OpenAPI offline with all
+`TRAVEL_PLANNER_*` environment values isolated, then compares deterministic
+JSON. The api-client generator uses the official `openapi-typescript` Node API
+and compares deterministic TypeScript. Backend tests protect the first edge;
+the Frontend job protects the second, so either an unexported API change or an
+unregenerated client fails a required job.
+
+Regenerate and review both artifacts deliberately:
+
+```bash
+make VENV=services/api/.venv api-types-generate
+make VENV=services/api/.venv contract-check
+```
+
+Generated declarations must not be edited by hand. Web core DTOs are imports
+from `@ai-travel/api-client`; a parallel handwritten Trip interface is a
+contract violation even if it happens to typecheck.
 
 When `services/api/pyproject.toml` dependencies change, deliberately regenerate
 and review the lockfile with the repository-required uv version:

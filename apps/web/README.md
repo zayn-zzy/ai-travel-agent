@@ -1,50 +1,68 @@
-# AI Travel Planner web
+# AI Travel Planner Web
 
-This package contains the Next.js App Router frontend. The current shell is
-intentionally limited to a non-business landing page so later vertical slices
-can add features without coupling the application bootstrap to travel domain
-logic.
+This Next.js App Router application implements the M1 browser flow:
 
-## Requirements
+- Cognito managed login via Authorization Code + S256 PKCE;
+- a three-step responsive travel-requirement form;
+- a structured confirmation page with an explicit budget basis and pending
+  facts;
+- session-scoped draft preservation while editing and returning;
+- a same-origin Trip proxy that keeps the Cognito access token out of browser
+  JavaScript.
 
-- Node.js 24 (the repository version is recorded in `.nvmrc`)
-- Dependencies installed by the repository package manager
+## Configuration
+
+Use the repository `.env.example`. The relevant server-only values are:
+
+- `TRAVEL_PLANNER_COGNITO_DOMAIN` — the Cognito managed-login origin;
+- `TRAVEL_PLANNER_COGNITO_CLIENT_ID` — optional Web public-client override;
+  otherwise `TRAVEL_PLANNER_COGNITO_AUDIENCE` is used;
+- `TRAVEL_PLANNER_WEB_ORIGIN` — exact callback/sign-out origin;
+- `TRAVEL_PLANNER_API_BASE_URL` — FastAPI origin used only by route handlers.
+
+Register `${TRAVEL_PLANNER_WEB_ORIGIN}/api/auth/callback` as an allowed Cognito
+callback URL and `${TRAVEL_PLANNER_WEB_ORIGIN}/` as an allowed sign-out URL.
+Use a public app client without a client secret, authorization-code grant only,
+and PKCE. Deployed Web origins must use HTTPS; local loopback HTTP is accepted
+for development.
+
+The access-token cookie is HttpOnly, SameSite=Lax, Secure on HTTPS, scoped to
+`/`, and capped at one hour. The callback discards ID and refresh tokens. An
+expired session returns the user to managed login while preserving the form
+draft in the current tab.
+
+## Routes
+
+- `GET /api/auth/login` — start state-bound PKCE login;
+- `GET /api/auth/callback` — verify state, redeem the code, establish session;
+- `POST /api/auth/logout` — clear local session and enter Cognito logout;
+- `POST /api/v1/trips` — server-only authenticated proxy to FastAPI;
+- `/trips/new` — accessible multistep requirements form;
+- `/trips/new/confirm` — structured confirmation and save action.
 
 ## Commands
 
-Run these commands from `apps/web` (or through the matching root workspace
-scripts):
+Run from the repository root:
 
 ```bash
-pnpm dev
-pnpm build
-pnpm lint
-pnpm typecheck
-pnpm test
-pnpm check:ci
+pnpm --filter @ai-travel/web dev
+pnpm --filter @ai-travel/web check
+pnpm --filter @ai-travel/web build
 ```
 
-`pnpm check` and `pnpm check:ci` run linting, strict type checking, and the
-deterministic test suite. `pnpm check:ci` is the local equivalent of the
-required checks in `.github/workflows/frontend.yml`; run `pnpm build`
-separately when validating a production bundle.
+`check` runs ESLint, Next route-type generation, strict TypeScript, and Vitest.
+The form uses semantic fieldsets/labels, error summaries and deterministic focus
+management; its single-column mobile layout gains wider-screen grids at the
+`sm`/`lg` breakpoints.
 
-## Continuous integration
+## Boundaries
 
-The frontend workflow runs on every pull request, on pushes to `master`, and on
-manual dispatch. Running it unconditionally ensures a required check is always
-reported. It installs from the committed lockfile, then runs lint, strict type
-checking, and tests through the same `pnpm ci:frontend` gate used locally. The
-job has read-only repository permissions and does not receive application
-secrets.
+- `app/api/auth/`: server-only Cognito session lifecycle;
+- `app/api/v1/`: same-origin API proxy routes;
+- `features/trips/requirements/`: generated-type-derived draft, validation,
+  multistep form, confirmation, and submission;
+- `tests/`: route security, generated-client submission, accessibility state,
+  responsive classes, validation parity, and draft-preservation tests.
 
-## Directory boundaries
-
-- `app/`: App Router layouts, pages, and global styles.
-- `components/`: frontend presentation components, grouped by UI concern.
-- `features/`: feature-level composition added by later delivery tasks.
-- `lib/api/`: generated-client integration; do not hand-write API DTOs here.
-- `lib/telemetry/`: browser and server telemetry integration.
-- `lib/validation/`: client-side validation adapters.
-- `tests/`: cross-cutting frontend tests and test setup.
-- `public/`: static assets.
+Core API DTOs must be imported from `@ai-travel/api-client`; do not hand-write
+parallel Trip request/response interfaces.

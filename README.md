@@ -3,11 +3,13 @@
 AI Travel Planner is a Web platform for building sourced, route-aware and
 budget-aware travel itineraries, then revising them from user feedback.
 
-The repository is currently at the executable engineering-skeleton stage. It
-contains a buildable frontend shell, a typed API bootstrap, shared package
-boundaries, and a local PostGIS/Redis/API topology with real readiness probes.
-Travel planning, persistence repositories, external providers, and Agent
-behavior are not implemented yet.
+The repository has completed the M1 requirement-management slice. A user can
+authenticate through Amazon Cognito, enter and confirm a structured travel
+request, and create, list, inspect, revise, or archive only their own Trips.
+The slice runs on a pooled SQLAlchemy transaction boundary with reversible
+Alembic migrations and a generated OpenAPI TypeScript client. External travel
+providers, planning jobs, itinerary models, and Agent behavior remain outside
+this milestone.
 
 ## Product baseline
 
@@ -20,7 +22,8 @@ behavior are not implemented yet.
   provider adapters.
 
 See [the architecture](docs/architecture.md), [the development
-plan](docs/development-plan.md), [the CI policy](docs/ci.md), and
+plan](docs/development-plan.md), [the CI policy](docs/ci.md), [the observability
+contract](docs/observability.md), and
 [ADR-0001](docs/adr/0001-mvp-platform-and-providers.md) before implementation.
 
 ## Repository layout
@@ -28,11 +31,11 @@ plan](docs/development-plan.md), [the CI policy](docs/ci.md), and
 ```text
 .
 ├── apps/
-│   └── web/                 # Next.js application shell
+│   └── web/                 # Cognito session, requirement form, confirmation
 ├── services/
-│   └── api/                 # FastAPI service and future worker codebase
+│   └── api/                 # Authenticated Trip API and future worker codebase
 ├── packages/
-│   ├── api-client/          # OpenAPI-generated TypeScript client (T105)
+│   ├── api-client/          # OpenAPI-generated TypeScript client
 │   ├── shared-config/       # Shared TypeScript/tooling configuration
 │   └── ui/                  # Reusable, domain-neutral UI components
 ├── infra/
@@ -65,6 +68,20 @@ Completed:
 - T006: reproducible frontend/backend quality gates, lockfile-aware dependency
   caches, full-history secret scanning, a fail-closed aggregate check, and an
   enforced default-branch ruleset verified by a red-to-green PR exercise.
+- T007: W3C-correlated API/worker spans, structured JSON logs, RFC 9457 API and
+  Next.js error boundaries, and low-cardinality Prometheus metrics.
+- T101: async SQLAlchemy/psycopg pool, request-use-case transaction boundary,
+  Alembic baseline, and empty-database upgrade/downgrade acceptance tests.
+- T102: constrained User/Trip/Participant/Preference mappings and reversible
+  core-travel migration.
+- T103: Cognito Authorization Code + PKCE Web session, locally verified access
+  tokens, current-user provisioning, and ownership-concealing authorization.
+- T104: authenticated create/list/detail/update/archive Trip API with revision
+  conflicts and RFC 9457 errors.
+- T105: deterministic OpenAPI snapshot, generated TypeScript fetch client, and
+  two-stage contract-drift checks.
+- T106/T107: accessible responsive multistep requirement form and confirmation
+  view with session-scoped draft preservation.
 
 T002 includes:
 
@@ -78,14 +95,15 @@ T002 includes:
 
 Not yet available:
 
-- authentication, trip or itinerary APIs;
-- provider integrations or persistence;
+- place, weather, route, geocoding, and currency provider adapters;
+- planning jobs, itinerary/plan persistence, and SSE progress;
 - travel-planning Agent behavior.
 
 T005 was accepted by running `make infra-up` and direct PostGIS/Redis checks on
 a GitHub-hosted Ubuntu runner. T006 was accepted with an active GitHub ruleset
-and a real failure-and-recovery exercise on pull request #1. T007 is the next
-focused task.
+and a real failure-and-recovery exercise on pull request #1. T007 is covered by
+a deterministic HTTP → serialized carrier → worker child-span test. T101–T107
+form the completed M1 slice; T201 Provider protocols are the next planned task.
 
 ## Requirements
 
@@ -110,6 +128,10 @@ the service README.
 ```bash
 make dev-web      # Next.js development server
 make dev-api      # FastAPI development server
+make db-upgrade   # upgrade the configured PostgreSQL schema to Alembic head
+make db-current   # show the configured database revision
+make api-types-generate # export OpenAPI and regenerate TypeScript bindings
+make contract-check # verify both committed contract stages are current
 make infra-up     # PostGIS + Redis + API; wait and assert real readiness
 make infra-check  # repeat the readiness assertion
 make infra-down   # stop containers while preserving named volumes

@@ -60,6 +60,12 @@ jobs:
           docker compose exec --no-TTY redis sh -ec \
             'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli --no-auth-warning ping'
 
+      - name: Verify reversible migrations on the empty application schema
+        run: |
+          docker compose exec --no-TTY api python -m alembic -c alembic.ini upgrade head
+          docker compose exec --no-TTY api python -m alembic -c alembic.ini downgrade base
+          docker compose exec --no-TTY api python -m alembic -c alembic.ini upgrade head
+
       - name: Print diagnostics after a failure
         if: failure()
         run: |

@@ -202,7 +202,7 @@ erDiagram
 
 | 模型 | 关键字段 | 说明 |
 |---|---|---|
-| `User` | `id`, `email`, `display_name`, `locale`, `home_currency` | 用户资料；认证凭据尽量交给身份供应商 |
+| `User` | `id`, `identity_subject`, `email`, `display_name`, `locale`, `home_currency` | `identity_subject` 不可变且唯一；密码/token 留在 Cognito |
 | `Trip` | `id`, `owner_id`, `title`, `destination_text`, `destination_place_id`, `start_date`, `end_date`, `budget_minor`, `currency`, `party_size`, `status`, `timezone`, `current_plan_id` | 用户需求聚合根；日期是目的地本地日期 |
 | `TripParticipant` | `trip_id`, `age_group`, `mobility_profile`, `count` | 支持儿童、老人和行动限制，不保存不必要身份信息 |
 | `TripPreference` | `trip_id`, `category`, `value`, `weight`, `hard_constraint` | 兴趣与约束；区分硬约束和软偏好 |
@@ -222,7 +222,7 @@ erDiagram
 - `Trip.status`: `draft | ready | archived`。
 - `Plan.status`: `queued | generating | ready | failed | archived`。
 - `PlanningJob.status`: `queued | running | succeeded | failed | cancelled`。
-- `start_date <= end_date`，MVP 限制最大旅行天数和人数，限制由配置管理。
+- `start_date <= end_date`，M1 固定最多 31 个自然日、20 位同行者；API 与数据库双层约束。
 - `current_version_id` 必须属于同一计划；版本号在计划内唯一。
 - 同一天项目顺序唯一；确定性验证器检测时间重叠、跨日、营业时间、交通缓冲和硬约束。
 - 删除用户时优先软删除与异步隐私清理；审计数据按留存策略匿名化。
@@ -233,7 +233,8 @@ erDiagram
 
 - 基础路径 `/api/v1`，JSON 使用 `snake_case`；时间采用 ISO 8601，日期采用 `YYYY-MM-DD`。
 - Bearer token 认证；所有资源查询必须校验所有权或共享权限。
-- 创建/重规划接受 `Idempotency-Key`；更新接受 `If-Match`/revision 防止覆盖。
+- 启动规划/重规划接受 `Idempotency-Key`；Trip 更新使用 `revision` 防止覆盖。Trip 创建的
+  重试幂等在公开测试前的 T504 加固中补齐。
 - 错误遵循 RFC 9457 Problem Details，包含 `type`, `title`, `status`, `detail`, `code`, `trace_id`, `errors`。
 - 列表使用 cursor pagination；OpenAPI 是前后端契约来源。
 
@@ -385,6 +386,58 @@ flowchart TD
 - **Agent evals**：黄金旅行集、恶意外部内容、缺失数据、超预算、无障碍和锁定项保持。
 - **指标**：生成成功率/耗时、工具错误率、cache hit、token/任务成本、约束违规率、重规划接受率。
 
+### 10.1 T007 关联与故障边界基线
+
+API 使用 OpenTelemetry 创建 W3C `traceparent` server span，并为每次请求绑定经过校验的
+`X-Request-ID`。入队前只把严格、可 JSON 序列化的 correlation carrier 写入消息；worker
+消费时创建 consumer child span，因此异步进程不依赖进程内 `ContextVar` 传递关联信息。
+JSON 日志共享 request/trace ID，HTTP 错误统一为带关联 ID 的 RFC 9457 Problem Details。
+API span 由纯 ASGI 边界创建，attribute 仅允许 HTTP 方法、匹配后的路由模板和状态码；不采集
+query string、请求头、客户端地址、原始路径参数或异常内容。
+
+Prometheus 指标按进程注册，HTTP 标签只使用方法、匹配后的路由模板和状态类别；任何用户
+输入或 request/trace/job ID 都不能成为 label。worker operation 使用代码枚举。`/metrics`
+在 development/test 默认开启，在 staging/production 默认不注册，显式开启前必须配置私网
+采集路径。当前只建立 span 与传播契约，不发送 OTLP；
+collector、采样、留存、仪表盘和告警在上线观测任务接入。完整字段、安全规则和 T301
+worker 接入方式见 [可观测性基线](observability.md)。
+
+### 10.2 T101 持久化基线
+
+API 每个进程持有一个有界的 SQLAlchemy 异步连接池，使用 psycopg3 访问 PostgreSQL；
+readiness 复用该池。每个用例创建独立 `AsyncSession`，边界成功时统一提交，任何异常或取消时
+回滚，并始终关闭 session。repository 只允许 `flush()`，不得自行提交；外部 provider、LLM
+调用和 SSE 等长等待不得占用数据库事务。
+
+Alembic 通过独立的短连接和 `NullPool` 执行，不在配置文件保存 URL，也不随 API 启动自动
+迁移。CI 在唯一空 PostgreSQL 数据库执行 `upgrade head → downgrade base → upgrade head`，
+确保 revision 唯一、可执行、可回滚。T101 的 baseline 不提前创建 T102 领域表。
+
+### 10.3 M1 需求管理实现基线
+
+`0002_core_travel_models` 创建用户资料与 Trip 聚合。金额只用整数最小单位和三位大写币种，
+Trip 保存本地日期、IANA 时区、总人数与乐观并发 `revision`；参与者只保存年龄分组、数量和
+行动需求，不保存同行者身份。人员分组与 `(category, value)` 偏好在 Trip 内唯一，删除聚合时
+由外键级联。repository 只 `flush()`，请求依赖在响应发送前统一提交/回滚。
+
+浏览器从 `/api/auth/login` 进入 Cognito managed login，使用 Authorization Code + S256 PKCE、
+一次性 state 与十分钟 HttpOnly 临时 cookie。回调仅保存最多一小时的 access token；不保存
+ID/refresh token。Next.js 同源 route handler 从 HttpOnly cookie 读取 token 并转发 Bearer，
+浏览器 JavaScript 不接触 token。FastAPI 根据受信 issuer 派生 JWKS URL，在有界缓存和 timeout
+内验证 RS256、`kid`、issuer、`client_id`、`token_use=access`、`iat/exp` 和最大生命周期。
+认证失败返回 401，密钥服务不可用返回 503；日志、Problem Details 与 span 均不包含 token。
+
+首次出现的已验证 Cognito `sub` 映射为内部用户 UUID。Trip 创建、列表、详情、修改和归档查询
+都同时使用 `trip_id + owner_id`；不存在与不属于当前用户统一为 404。PATCH 必须提交最后观察到
+的 `revision`，过期修改返回 409 且事务回滚；归档记录不可再修改。
+
+FastAPI OpenAPI 先确定性导出为 `services/api/openapi.json`，再生成 TypeScript schema 与
+`openapi-fetch` client。CI 分别检查应用→JSON 和 JSON→TypeScript，Web 不声明平行核心 DTO。
+三步表单从生成的 `TripCreate` 派生草稿类型，镜像服务端确定性约束；T007 将任意 Pydantic 字段
+路径收敛到 `["body"]`，所以 Web 对真实 422 使用稳定表单级信息，不推断或回显用户输入路径。
+确认页明确预算包括住宿、当地交通、餐饮和活动，不包括往返目的地大交通，并通过当前标签页的
+版本化 `sessionStorage` 支持返回修改。
+
 ## 11. 部署拓扑与演进
 
 首版部署三个运行单元：Next.js Web、FastAPI API、Python Worker；依赖托管 PostgreSQL/PostGIS、Redis 和对象存储（如需导出）。CI 执行 lint、类型检查、测试、迁移检查、OpenAPI diff 和镜像扫描。环境分为 local/staging/production，数据库迁移先向后兼容。
@@ -392,15 +445,12 @@ flowchart TD
 建议演进顺序：
 
 1. 模块化单体 + 单 worker。
-2. 增加 provider 缓存、任务并发控制和完整 tracing。
+2. 增加 provider 缓存、任务并发控制，以及 tracing exporter、采样和可视化。
 3. 按瓶颈拆出 route optimization 或 research worker。
 4. 多目的地、协作、导出和预订跳转；任何交易能力需独立权限与人工确认设计。
 
 ## 12. 待确认决策
 
-- 首发市场、语言、地图与天气覆盖地区。
-- 登录方式以及是否支持匿名计划迁移。
-- 地点/路线/汇率供应商与其数据许可、配额和缓存条款。
-- 预算是否包含往返目的地的交通和住宿，以及价格精度目标。
-- MVP 最大天数、人数和可接受生成时延。
-- 部署云、数据驻留与隐私法规要求。
+- 是否把未登录的当前标签页草稿迁移为跨设备匿名账户数据。
+- 规划任务可接受生成时延，以及公开测试前的 SLO/容量门槛。
+- 进入新司法辖区时的数据驻留、隐私告知与删除/导出要求。

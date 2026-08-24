@@ -4,24 +4,22 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 
-import psycopg
 from redis.asyncio import Redis
+from sqlalchemy import text
 
 from travel_planner.api.schemas.health import ReadinessChecks, ReadinessStatus
 from travel_planner.core.config import Settings
+from travel_planner.persistence.database import Database
 
 logger = logging.getLogger(__name__)
 
 Probe = Callable[[], Awaitable[None]]
 
 
-async def _probe_postgresql(database_url: str) -> None:
-    """Open a short-lived connection and confirm the PostGIS extension works."""
-    async with (
-        await psycopg.AsyncConnection.connect(database_url, autocommit=True) as connection,
-        connection.cursor() as cursor,
-    ):
-        await cursor.execute("SELECT PostGIS_Version()")
+async def _probe_postgresql(database: Database) -> None:
+    """Check PostGIS through the process-wide SQLAlchemy connection pool."""
+    async with database.engine.connect() as connection:
+        await connection.execute(text("SELECT PostGIS_Version()"))
 
 
 async def _probe_redis(redis_url: str) -> None:
@@ -47,13 +45,15 @@ async def _run_probe(name: str, probe: Probe, timeout_seconds: float) -> Readine
     return "ready"
 
 
-async def check_postgresql(settings: Settings) -> ReadinessStatus:
+async def check_postgresql(
+    database: Database,
+    timeout_seconds: float,
+) -> ReadinessStatus:
     """Check PostgreSQL/PostGIS using the configured bounded timeout."""
-    database_url = settings.database_url.get_secret_value()
     return await _run_probe(
         "postgresql",
-        lambda: _probe_postgresql(database_url),
-        settings.readiness_timeout_seconds,
+        lambda: _probe_postgresql(database),
+        timeout_seconds,
     )
 
 
@@ -67,10 +67,10 @@ async def check_redis(settings: Settings) -> ReadinessStatus:
     )
 
 
-async def collect_readiness_checks(settings: Settings) -> ReadinessChecks:
+async def collect_readiness_checks(settings: Settings, database: Database) -> ReadinessChecks:
     """Run required infrastructure probes concurrently."""
     postgresql_status, redis_status = await asyncio.gather(
-        check_postgresql(settings),
+        check_postgresql(database, settings.readiness_timeout_seconds),
         check_redis(settings),
     )
     return {

@@ -64,6 +64,9 @@ jobs:
       - name: Typecheck TypeScript workspace
         run: pnpm typecheck
 
+      - name: Verify generated TypeScript API contract
+        run: pnpm --filter @ai-travel/api-client check:generated
+
       - name: Test TypeScript workspace
         run: pnpm test
 
@@ -71,8 +74,24 @@ jobs:
     name: Backend
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgis/postgis:17-3.5
+        env:
+          POSTGRES_DB: travel_planner_test
+          POSTGRES_USER: travel_planner
+          POSTGRES_PASSWORD: ci_postgres_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready --username=travel_planner --dbname=travel_planner_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
     env:
       PYTHONHASHSEED: "0"
+      TRAVEL_PLANNER_MIGRATION_TEST_DATABASE_URL: >-
+        postgresql://travel_planner:ci_postgres_password@127.0.0.1:5432/travel_planner_test
       TZ: UTC
 
     steps:
@@ -92,6 +111,9 @@ jobs:
 
       - name: Install Python dependencies from lockfile
         run: uv sync --directory services/api --frozen --extra dev
+
+      - name: Verify committed OpenAPI contract
+        run: services/api/.venv/bin/python scripts/export-openapi.py --check
 
       - name: Lint, typecheck, and test backend
         run: make VENV=services/api/.venv check-api
