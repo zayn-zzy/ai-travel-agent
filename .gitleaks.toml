@@ -1,0 +1,4 @@
+title = "AI Travel Planner secret scanning policy"
+
+[extend]
+useDefault = true
