@@ -98,6 +98,49 @@ services:
       retries: 12
       start_period: 5s
 
+  worker:
+    profiles:
+      - planning
+    build:
+      context: services/api
+      dockerfile: Dockerfile
+    command:
+      - python
+      - -m
+      - travel_planner.jobs.worker
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    # The optional local .env supplies provider/model credentials and tuning.
+    # Container-network URLs and process identity always override host values.
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TRAVEL_PLANNER_ENVIRONMENT: ${TRAVEL_PLANNER_ENVIRONMENT:-development}
+      TRAVEL_PLANNER_SERVICE_NAME: travel-planner-worker
+      TRAVEL_PLANNER_LOG_LEVEL: ${TRAVEL_PLANNER_LOG_LEVEL:-INFO}
+      TRAVEL_PLANNER_METRICS_ENABLED: "false"
+      TRAVEL_PLANNER_DATABASE_URL: >-
+        ${TRAVEL_PLANNER_CONTAINER_DATABASE_URL:-postgresql://travel_planner:local_postgres_change_me@postgres:5432/travel_planner}
+      TRAVEL_PLANNER_DATABASE_POOL_SIZE: ${TRAVEL_PLANNER_WORKER_DATABASE_POOL_SIZE:-2}
+      TRAVEL_PLANNER_DATABASE_MAX_OVERFLOW: ${TRAVEL_PLANNER_WORKER_DATABASE_MAX_OVERFLOW:-2}
+      TRAVEL_PLANNER_DATABASE_POOL_TIMEOUT_SECONDS: ${TRAVEL_PLANNER_DATABASE_POOL_TIMEOUT_SECONDS:-5}
+      TRAVEL_PLANNER_DATABASE_POOL_RECYCLE_SECONDS: ${TRAVEL_PLANNER_DATABASE_POOL_RECYCLE_SECONDS:-1800}
+      TRAVEL_PLANNER_REDIS_URL: >-
+        ${TRAVEL_PLANNER_CONTAINER_REDIS_URL:-redis://:local_redis_change_me@redis:6379/0}
+      TRAVEL_PLANNER_WORKER_FACTORY: travel_planner.agents.worker_runtime:create_runtime
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
 volumes:
   postgres_data:
   redis_data:

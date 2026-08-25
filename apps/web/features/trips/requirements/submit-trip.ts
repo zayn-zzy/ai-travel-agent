@@ -4,6 +4,9 @@ import {
   type TripResponse,
 } from "@ai-travel/api-client";
 
+import { startPlan } from "@/features/plans/api";
+import type { StartPlanResult } from "@/features/plans/types";
+
 import { toTripCreate, type TripDraft } from "./draft";
 
 export type TripSubmissionResult =
@@ -12,6 +15,9 @@ export type TripSubmissionResult =
   | Readonly<{ kind: "network_error" }>;
 
 export type TripSubmitter = (draft: TripDraft) => Promise<TripSubmissionResult>;
+export type PlanStarter = (tripId: string, idempotencyKey: string) => Promise<StartPlanResult>;
+
+export const startPlanWithSameOrigin: PlanStarter = startPlan;
 
 export const submitTripWithGeneratedClient: TripSubmitter = async (draft) => {
   // The same-origin route handler reads the secure HttpOnly Cognito session

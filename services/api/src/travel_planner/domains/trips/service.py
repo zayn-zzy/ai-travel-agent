@@ -18,6 +18,7 @@ from travel_planner.domains.trips.errors import (
     TripArchivedError,
     TripCursorError,
     TripDateRangeError,
+    TripLockedError,
     TripNotFoundError,
     TripRevisionConflictError,
 )
@@ -141,6 +142,8 @@ async def update_trip(
         raise TripNotFoundError
     if trip.status == TripStatus.ARCHIVED:
         raise TripArchivedError
+    if trip.status == TripStatus.READY:
+        raise TripLockedError
     if trip.revision != payload.revision:
         raise TripRevisionConflictError
 

@@ -9,7 +9,10 @@ import {
 import { TripConfirmation } from "@/features/trips/requirements/trip-confirmation";
 import { TripRequirementsForm } from "@/features/trips/requirements/trip-requirements-form";
 import { TripDraftProvider } from "@/features/trips/requirements/trip-draft-provider";
-import type { TripSubmitter } from "@/features/trips/requirements/submit-trip";
+import type {
+  PlanStarter,
+  TripSubmitter,
+} from "@/features/trips/requirements/submit-trip";
 
 const navigation = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn() }));
 
@@ -18,6 +21,9 @@ vi.mock("next/navigation", () => ({
 }));
 
 vi.mock("@/features/trips/requirements/submit-trip", () => ({
+  startPlanWithSameOrigin: vi.fn(async () => {
+    throw new Error("not configured in test");
+  }),
   submitTripWithGeneratedClient: vi.fn(async () => ({ kind: "network_error" as const })),
 }));
 
@@ -33,6 +39,7 @@ describe("TripConfirmation", () => {
     renderConfirmation(vi.fn<TripSubmitter>(async () => ({ kind: "network_error" })));
 
     await screen.findByRole("heading", { name: "请确认规划边界与待补充信息" });
+    expect(screen.getByText(/立即创建可刷新恢复的异步规划任务/)).toBeTruthy();
     expect(screen.getByText(/不含往返目的地的大交通/)).toBeTruthy();
     expect(screen.getByText(/目的地尚未匹配标准地点/)).toBeTruthy();
     const grid = screen.getByTestId("responsive-confirmation-grid");
@@ -40,7 +47,7 @@ describe("TripConfirmation", () => {
     expect(grid.className).toContain("lg:grid-cols-");
   });
 
-  it("uses an injected submitter and renders a saved trip without exposing internals", async () => {
+  it("saves the trip, starts planning, and navigates to the resumable plan page", async () => {
     const draft = validDraft();
     saveTripDraft(draft);
     const party = draft.party.map((participant, index) => ({
@@ -71,18 +78,59 @@ describe("TripConfirmation", () => {
       updated_at: "2026-08-24T00:00:00Z",
     };
     const submitter = vi.fn<TripSubmitter>(async () => ({ kind: "success", trip }));
-    renderConfirmation(submitter);
+    const starter = vi.fn<PlanStarter>(async () => planStartResult());
+    renderConfirmation(submitter, starter);
 
-    fireEvent.click(await screen.findByRole("button", { name: "确认并保存需求" }));
+    fireEvent.click(await screen.findByRole("button", { name: "确认需求并开始规划" }));
 
-    await screen.findByRole("status");
-    expect(screen.getByText("旅行需求已保存")).toBeTruthy();
-    expect(screen.getByText(/11111111-1111-4111-8111-111111111111/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "需求已保存" }).hasAttribute("disabled")).toBe(
-      true,
+    await waitFor(() => {
+      expect(navigation.push).toHaveBeenCalledWith("/plans/plan-1?job=job-1");
+    });
+    expect(submitter).toHaveBeenCalledTimes(1);
+    expect(starter).toHaveBeenCalledWith(
+      "11111111-1111-4111-8111-111111111111",
+      expect.stringMatching(/^[A-Za-z0-9._:-]+$/),
     );
-    expect(submitter).toHaveBeenCalledOnce();
     expect(window.sessionStorage.getItem("ai-travel-planner.trip-draft.v1")).toBeNull();
+  });
+
+  it("retries plan startup with the same trip and idempotency key", async () => {
+    const draft = validDraft();
+    saveTripDraft(draft);
+    const trip = {
+      id: "11111111-1111-4111-8111-111111111111",
+      title: draft.title,
+      destination: draft.destination,
+      destination_place_id: draft.destination_place_id,
+      start_date: draft.start_date,
+      end_date: draft.end_date,
+      budget: { ...draft.budget },
+      party: [],
+      preferences: [],
+      pace: draft.pace,
+      timezone: draft.timezone,
+      special_requirements: draft.special_requirements,
+      status: "draft" as const,
+      party_size: 0,
+      revision: 1,
+      created_at: "2026-08-24T00:00:00Z",
+      updated_at: "2026-08-24T00:00:00Z",
+    };
+    const submitter = vi.fn<TripSubmitter>(async () => ({ kind: "success", trip }));
+    const starter = vi
+      .fn<PlanStarter>()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(planStartResult());
+    renderConfirmation(submitter, starter);
+
+    fireEvent.click(await screen.findByRole("button", { name: "确认需求并开始规划" }));
+    await screen.findByRole("button", { name: "重新启动规划" });
+    fireEvent.click(screen.getByRole("button", { name: "重新启动规划" }));
+
+    await waitFor(() => expect(navigation.push).toHaveBeenCalledWith("/plans/plan-1?job=job-1"));
+    expect(submitter).toHaveBeenCalledTimes(1);
+    expect(starter).toHaveBeenCalledTimes(2);
+    expect(starter.mock.calls[0]?.[1]).toBe(starter.mock.calls[1]?.[1]);
   });
 
   it("normalizes server field errors to the same accessible summary", async () => {
@@ -91,7 +139,7 @@ describe("TripConfirmation", () => {
     const submitter = vi.fn<TripSubmitter>(async () => ({ kind: "problem", problem }));
     renderConfirmation(submitter);
 
-    fireEvent.click(await screen.findByRole("button", { name: "确认并保存需求" }));
+    fireEvent.click(await screen.findByRole("button", { name: "确认需求并开始规划" }));
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("提交内容未通过服务端校验");
@@ -112,7 +160,7 @@ describe("TripConfirmation", () => {
     };
     renderConfirmation(async () => ({ kind: "problem", problem }));
 
-    fireEvent.click(await screen.findByRole("button", { name: "确认并保存需求" }));
+    fireEvent.click(await screen.findByRole("button", { name: "确认需求并开始规划" }));
 
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("登录状态已失效");
@@ -167,12 +215,25 @@ describe("TripConfirmation", () => {
   });
 });
 
-function renderConfirmation(submitTrip: TripSubmitter) {
+function renderConfirmation(
+  submitTrip: TripSubmitter,
+  startPlanning: PlanStarter = async () => planStartResult(),
+) {
   return render(
     <TripDraftProvider>
-      <TripConfirmation submitTrip={submitTrip} />
+      <TripConfirmation startPlanning={startPlanning} submitTrip={submitTrip} />
     </TripDraftProvider>,
   );
+}
+
+function planStartResult() {
+  return {
+    eventsUrl: "/api/v1/jobs/job-1/events",
+    jobId: "job-1",
+    planId: "plan-1",
+    replayed: false,
+    status: "queued" as const,
+  };
 }
 
 function validDraft() {

@@ -93,6 +93,40 @@ class Settings(BaseSettings):
     routing_rate_limit_window_seconds: int = Field(default=60, ge=1, le=3_600)
     routing_rate_limit_burst_elements: int = Field(default=100, ge=1, le=100)
     routing_redis_timeout_seconds: float = Field(default=0.5, gt=0, le=2)
+    openai_api_key: SecretStr | None = None
+    agent_model: str = Field(
+        default="gpt-5.4-mini-2026-03-17",
+        pattern=r"^[a-z0-9][a-z0-9.-]{1,127}$",
+    )
+    agent_max_turns: int = Field(default=4, ge=1, le=12)
+    agent_max_total_tokens: int = Field(default=120_000, ge=1_000, le=500_000)
+    agent_max_output_tokens_per_call: int = Field(default=8_000, ge=256, le=32_000)
+    agent_max_cost_microusd: int = Field(default=500_000, ge=1_000, le=10_000_000)
+    agent_input_cost_microusd_per_million_tokens: int = Field(
+        default=750_000,
+        ge=0,
+        le=100_000_000,
+    )
+    agent_output_cost_microusd_per_million_tokens: int = Field(
+        default=4_500_000,
+        ge=0,
+        le=100_000_000,
+    )
+    # A legal 31-day Trip needs one route matrix per day in addition to
+    # geocoding/search/weather/capability calls. Eighty covers one bounded retry
+    # of that worst-case path while remaining a hard per-job ceiling.
+    agent_max_tool_calls: int = Field(default=80, ge=1, le=100)
+    agent_tool_timeout_seconds: float = Field(default=10.0, gt=0, le=30)
+    agent_wall_clock_timeout_seconds: float = Field(default=120.0, gt=1, le=600)
+    agent_provider_max_attempts: int = Field(default=2, ge=1, le=2)
+    agent_critic_repair_attempts: int = Field(default=2, ge=0, le=3)
+    agent_sdk_tracing_enabled: bool = False
+    planning_job_max_attempts: int = Field(default=2, ge=1, le=5)
+    planning_job_lease_seconds: int = Field(default=180, ge=30, le=900)
+    planning_worker_poll_seconds: float = Field(default=2.0, gt=0, le=30)
+    planning_sse_poll_seconds: float = Field(default=0.25, gt=0, le=5)
+    planning_sse_heartbeat_seconds: float = Field(default=15.0, ge=1, le=30)
+    planning_sse_max_connection_seconds: float = Field(default=60.0, ge=5, le=300)
     database_url: SecretStr = Field(default=SecretStr(LOCAL_DATABASE_URL))
     database_pool_size: int = Field(default=5, ge=1, le=20)
     database_max_overflow: int = Field(default=5, ge=0, le=20)
@@ -127,6 +161,7 @@ class Settings(BaseSettings):
             "redis_url",
             "google_maps_api_key",
             "open_meteo_api_key",
+            "openai_api_key",
         ):
             value = masked_data.get(field_name)
             if isinstance(value, str):
@@ -193,6 +228,17 @@ class Settings(BaseSettings):
             raise ValueError("Open-Meteo API key has an invalid format")
         return value
 
+    @field_validator("openai_api_key")
+    @classmethod
+    def validate_openai_api_key(cls, value: SecretStr | None) -> SecretStr | None:
+        """Reject empty, control-bearing, or unexpectedly sized model credentials."""
+        if value is None:
+            return None
+        raw_value = value.get_secret_value()
+        if not 20 <= len(raw_value) <= 255 or any(ord(character) < 33 for character in raw_value):
+            raise ValueError("OpenAI API key has an invalid format")
+        return value
+
     @model_validator(mode="after")
     def reject_local_urls_in_deployed_environments(self) -> Settings:
         """Prevent public local placeholders from reaching deployed environments."""
@@ -247,6 +293,13 @@ class Settings(BaseSettings):
             raise ValueError("routing rate-limit burst cannot exceed elements per window")
         if self.routing_max_elements_per_http_call > self.routing_rate_limit_burst_elements:
             raise ValueError("routing HTTP batch cannot exceed rate-limit burst elements")
+        return self
+
+    @model_validator(mode="after")
+    def validate_planning_lease_policy(self) -> Settings:
+        """Prevent a live bounded Agent run from being reclaimed by another worker."""
+        if self.planning_job_lease_seconds <= self.agent_wall_clock_timeout_seconds:
+            raise ValueError("planning job lease must exceed the Agent wall-clock limit")
         return self
 
 

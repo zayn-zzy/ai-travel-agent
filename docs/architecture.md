@@ -68,9 +68,10 @@ AI Travel Planner 是一个 Web 智能旅行规划平台。用户提交目的地
 flowchart LR
     U[用户浏览器] --> W[Next.js Web]
     W -->|REST / SSE| A[FastAPI API]
-    A --> DB[(PostgreSQL + PostGIS)]
-    A --> Q[(Redis: Queue/Cache)]
-    Q --> WK[Planning Worker]
+    A --> DB[(PostgreSQL + PostGIS + Job table)]
+    DB --> WK[Planning Worker]
+    A --> Q[(Redis: Cache/Rate limit)]
+    WK --> Q
     WK --> AG[OpenAI Agents SDK]
     AG --> POI[Places Provider]
     AG --> WX[Weather Provider]
@@ -81,6 +82,11 @@ flowchart LR
 ```
 
 Redis 是建议的基础设施补充，用于任务队列、短期缓存和限流，不作为事实数据源。若首个原型必须极简，可用 PostgreSQL job table 替代队列，但 worker 接口保持不变。
+
+M3 按该极简路径使用 PostgreSQL job table 作为唯一权威队列，避免 API 同时写数据库和
+Redis 的一致性窗口。worker 以短事务和租约领取任务，模型及供应商调用期间不持有事务；
+Redis 继续承担供应商缓存与限流。切换独立队列前须先引入 transactional outbox。完整决策见
+ADR-0002。
 
 ### 3.1 前端
 
@@ -297,25 +303,26 @@ erDiagram
 | `Trip` | `id`, `owner_id`, `title`, `destination_text`, `destination_place_id`, `start_date`, `end_date`, `budget_minor`, `currency`, `party_size`, `status`, `timezone`, `current_plan_id` | 用户需求聚合根；日期是目的地本地日期 |
 | `TripParticipant` | `trip_id`, `age_group`, `mobility_profile`, `count` | 支持儿童、老人和行动限制，不保存不必要身份信息 |
 | `TripPreference` | `trip_id`, `category`, `value`, `weight`, `hard_constraint` | 兴趣与约束；区分硬约束和软偏好 |
-| `Plan` | `id`, `trip_id`, `status`, `current_version_id` | 一套可反复修订的计划 |
-| `PlanVersion` | `id`, `plan_id`, `version_no`, `based_on_version_id`, `trigger`, `summary`, `assumptions_json`, `validation_status`, `total_cost_minor` | 不可变快照；trigger 为 initial/feedback/manual |
+| `Plan` | `id`, `trip_id`, `trip_revision`, `status`, `current_version_id` | 一套可反复修订的计划；发布时重验 Trip revision |
+| `PlanVersion` | `id`, `plan_id`, `job_id`, `version_no`, `based_on_version_id`, `trigger`, `summary`, `assumptions_json`, `validation_status`, `budget_status`, `total_cost_lower_minor`, `total_cost_upper_minor`, `currency`, `timezone` | 目的地本地时区的不可变快照；trigger 为 initial/feedback/manual |
+| `PlanVersionSource` | `id`, `version_id`, `provider_id`, `storage_policy`, `source_url`, `retrieved_at`, `expires_at`, `attributions_json`, `snapshot_hash` | 版本专属且不可变的来源元数据；与可更新的 canonical `Source` 隔离 |
 | `ItineraryDay` | `id`, `version_id`, `local_date`, `theme`, `start_place_id`, `notes`, `ordinal` | 每日容器 |
 | `ItineraryItem` | `id`, `day_id`, `place_id`, `kind`, `start_at`, `end_at`, `duration_minutes`, `transport_mode`, `travel_minutes`, `sequence`, `locked`, `status`, `notes` | 活动、餐饮、交通、休息等；时间为带时区时间戳 |
 | `Place` | `id`, `canonical_name`, `address`, `latitude`, `longitude`, `location`, `timezone`, `categories_json`, `last_verified_at` | 应用标准地点；`location` 使用 PostGIS geography(Point)，provider reference 与外部事实来源分表且受许可策略约束 |
 | `PlaceProviderReference` | `id`, `place_id`, `provider_id`, `external_id`, `first_seen_at`, `last_verified_at` | 可长期保存的 opaque 外部标识；`provider_id + external_id` 唯一 |
 | `Source` | `id`, `provider_id`, `storage_policy`, `source_url`, `retrieved_at`, `expires_at`, `attributions_json`, `snapshot_hash` | 外部/自有事实的许可声明、新鲜度、署名与完整性元数据；不保存 raw payload |
 | `PlaceSourceCitation` | `id`, `place_id`, `source_id`, `fact_kind` | 将一个标准地点事实组绑定到一个来源；读取边界同时执行 storage policy 和 freshness 检查 |
-| `CostItem` | `id`, `version_id`, `day_id`, `itinerary_item_id`, `category`, `amount_minor`, `currency`, `confidence`, `pricing_basis`, `source_id` | 逐项预算及估价依据 |
+| `CostItem` | `id`, `version_id`, `day_id`, `itinerary_item_id`, `category`, `lower_minor`, `upper_minor`, `currency`, `confidence`, `pricing_basis`, `source_id` | 逐项预算及估价依据；复合外键保证 item/day/version/source 同属一个版本图 |
 | `Feedback` | `id`, `plan_id`, `base_version_id`, `user_id`, `message`, `structured_changes_json`, `status` | 原始反馈和解析后的变更意图 |
-| `SourceCitation` | `id`, `version_id`, `entity_type`, `entity_id`, `provider`, `source_url`, `retrieved_at`, `expires_at`, `snapshot_hash` | 将事实绑定到来源 |
+| `PlanSourceCitation` | `id`, `version_id`, `source_id`, `entity_type`, `entity_id`, `fact_kind` | 将版本事实绑定到同版本 `PlanVersionSource` |
 | `PlanningJob` | `id`, `plan_id`, `requested_by`, `type`, `status`, `stage`, `progress`, `idempotency_key`, `error_code`, `trace_id`, `started_at`, `finished_at` | 生成/重规划任务 |
-| `AgentRun` | `id`, `job_id`, `agent_name`, `model`, `input_hash`, `output_json`, `token_usage_json`, `cost_minor`, `status`, `trace_id` | AI 审计，不默认保存完整敏感 prompt |
+| `AgentRun` | `id`, `job_id`, `agent_name`, `model`, `prompt_version`, `input_hash`, `audit_json`, `token_usage_json`, `cost_microusd`, `status`, `trace_id` | append-only AI 审计；不保存 prompt、用户文本或 raw model output |
 
 ### 5.3 状态与约束
 
 - `Trip.status`: `draft | ready | archived`。
-- `Plan.status`: `queued | generating | ready | failed | archived`。
-- `PlanningJob.status`: `queued | running | succeeded | failed | cancelled`。
+- `Plan.status`: `queued | generating | needs_input | ready | failed | archived`。
+- `PlanningJob.status`: `queued | running | needs_input | succeeded | failed | cancelled`。
 - `start_date <= end_date`，M1 固定最多 31 个自然日、20 位同行者；API 与数据库双层约束。
 - `current_version_id` 必须属于同一计划；版本号在计划内唯一。
 - 同一天项目顺序唯一；确定性验证器检测时间重叠、跨日、营业时间、交通缓冲和硬约束。

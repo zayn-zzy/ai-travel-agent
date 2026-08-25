@@ -177,6 +177,30 @@ then invokes the generic worker boundary with a separate worker tracer provider,
 metric registry, and service identity. It asserts the shared request/trace IDs,
 distinct spans, and exact API-parent-to-worker-child relationship.
 
+### M3 planning jobs and model runs
+
+The planning API stores the validated `CorrelationCarrier` with each durable
+job. A worker deserializes that carrier only after claiming and committing the
+job lease, then executes the detached handler through `run_observed_worker` with
+the code-owned `planning.generate` operation. Provider/model work never keeps a
+database session open. Checkpoints, lease renewal, terminal state, version
+publication, and Agent audit each use a new short transaction.
+
+Planning events expose only code-owned event/status/stage values, bounded
+progress, warning/error codes, version numbers, retry delays, and at most ten
+stable question codes. SSE sequence IDs are durable replay cursors but
+are never metric labels. The stream repeatedly opens and closes a read
+transaction, sends comment heartbeats, and ends after a configured maximum so a
+proxy or disconnected browser cannot retain a pool connection indefinitely.
+
+The Agent audit may store the input hash, pinned model snapshot, per-stage token
+counts, estimated micro-USD cost, tool count, elapsed time, repair count, and a
+stable failure code. It must not store raw prompts, user free text, tool
+arguments/results, model reasoning, provider payloads, exception messages, or
+credentials. OpenAI Agents SDK trace export is disabled by default; if an
+approved deployment enables it, `trace_include_sensitive_data` remains false.
+This SDK setting does not disable the application-owned T007 worker span.
+
 Standards and implementation references:
 
 - [W3C Trace Context](https://www.w3.org/TR/trace-context/)

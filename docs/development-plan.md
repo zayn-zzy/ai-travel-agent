@@ -57,18 +57,18 @@
 
 ### M3：异步 Agent 规划
 
-- [ ] **T301 Job 基础设施**：实现 PlanningJob 状态机、队列、worker、幂等和取消。验收：重复请求只产生一个有效任务，失败可安全重试。
-- [ ] **T302 SSE 进度 API**：发布阶段事件并支持断线续传和状态轮询补偿。验收：刷新页面后能恢复进度。
-- [ ] **T303 Plan 数据模型**：实现 Plan、PlanVersion、Day、Item、CostItem、AgentRun 与迁移。验收：版本不可变与关系约束测试通过。
-- [ ] **T304 Agents SDK 基础**：配置模型、结构化输出、工具注册、trace、token/成本上限和敏感信息策略。验收：mock 模型下运行可重复。
-- [ ] **T305 Requirement Analyst**：把 Trip 转换为严格 `TravelBrief`，识别阻断歧义。验收：黄金用例与恶意文本 eval 通过。
-- [ ] **T306 Research workflow**：并行调用地点、天气、地理工具，形成带 citation 的候选集。验收：工具超时可降级且无无来源事实。
-- [ ] **T307 Composer**：基于候选集生成结构化每日草案。验收：只引用允许的 place IDs，schema 校验通过。
-- [ ] **T308 优化与预算流水线**：将草案交给路线优化器和预算引擎。验收：交通时间与费用可重算、可解释。
-- [ ] **T309 Critic 与发布门禁**：组合确定性验证和有限修复循环。验收：不合法计划不能成为 current version，重试有上限。
-- [ ] **T310 首次规划 API**：实现创建 Plan、启动 Job、获取版本详情。验收：端到端 API 测试覆盖成功、降级与失败。
-- [ ] **T311 行程结果 UI**：实现每日时间线、预算、天气、来源和警告。验收：loading/empty/error/ready 状态完整，移动端可读。
-- [ ] **T312 地图视图**：显示每日地点、顺序和交通段。验收：地图失败时列表仍完整可用。
+- [x] **T301 Job 基础设施**：已实现 PostgreSQL 权威队列、PlanningJob 状态机、`SKIP LOCKED` lease、attempt fencing、幂等键、协作取消和有界安全重试；外部调用期间不持有事务，stale worker 无法 checkpoint 或发布。验收：重复启动、运行中取消、lease reclaim、重试耗尽、旧 attempt 防覆盖及 worker 组合测试通过。（2026-08-25）
+- [x] **T302 SSE 进度 API**：已实现持久化单调事件、`Last-Event-ID` 有界续传、heartbeat/连接时限及 owner-scoped 状态轮询补偿；事件只保存稳定 code，不含用户、模型或供应商文本。验收：刷新恢复、游标拒绝、SSE 终态排空、断流轮询和乱序响应防回退测试通过。（2026-08-25）
+- [x] **T303 Plan 数据模型**：已实现 Plan、PlanVersion、PlanVersionSource、Day、Item、CostItem、Citation、AgentRun 与可逆 `0004_async_planning` 迁移；复合外键约束同 Plan/version/day/source，目的地时区随版本快照保存。ORM 与 PostgreSQL/SQLite 禁止更新/删除，且仅 running Job 可插入版本图，终态后不可追加。验收：迁移往返、metadata、不可变、来源隔离及跨版本/跨日关系测试通过。（2026-08-25）
+- [x] **T304 Agents SDK 基础**：已集成并锁定 OpenAI Agents SDK 0.12.x 与模型 snapshot，使用 strict structured output/tool schema、敏感 tracing 关闭、输入 hash、token/微美元/tool/wall-clock 上限和安全异常分类；31 日最坏有界重试仍低于 80 次工具调用硬上限。验收：FakeModelRunner 重复运行、预算、工具、取消和真实 SDK 异常类测试通过。（2026-08-25）
+- [x] **T305 Requirement Analyst**：已将 detached Trip 转换为冻结且禁止额外字段的 `TravelBrief`，权威字段不交给模型改写，并识别目的地阻断歧义、清理控制字符和 prompt injection。验收：黄金用例、恶意文本、权威字段防篡改与 needs-input eval 通过。（2026-08-25）
+- [x] **T306 Research workflow**：已在 geocode 后并行调用地点与天气工具，执行有界 timeout/retry，生成逐事实 citation 和来源新鲜度；地点/天气可识别降级，目的地歧义不擅自选取，模型/供应商展示文本不进入持久事件。验收：超时、部分降级、无候选、歧义、引用覆盖和来源 allowlist eval 通过。（2026-08-25）
+- [x] **T307 Composer**：已基于候选集输出严格的每日结构化草案，验证日期、项目和成本图，只接受 research allowlist 内的 place/citation IDs。验收：schema、伪造 place ID、缺失成本与有界修复测试通过。（2026-08-25）
+- [x] **T308 优化与预算流水线**：已把草案交给既有有向路线优化器与整数最小单位预算引擎，以供应商矩阵覆盖模型交通时间并重算费用区间；不完整预算不能发布，路线与费用均保留解释依据。验收：成功、不可达、route/provider 降级、预算重算及 31 日调用边界测试通过。（2026-08-25）
+- [x] **T309 Critic 与发布门禁**：已组合确定性日期/营业/路线/预算验证与模型 Critic，修复循环受配置硬限制；发布事务重新锁定并核验 Trip status/revision、worker/attempt 和取消状态，全图写入后才切换 current。验收：非法输出、归档中的 stale 结果、修复耗尽和原子回滚均不能成为 current version。（2026-08-25）
+- [x] **T310 首次规划 API**：已实现首次 Plan/Job 创建、Job 轮询/取消/SSE、Plan 与版本列表/详情 API，所有读取 owner-scoped，错误使用稳定 RFC 9457 code；OpenAPI 与 TypeScript client 已同步。验收：真实 composition root + Orchestrator + Worker + publication + HTTP 组合测试覆盖成功、天气降级、非法输出失败与 needs-input 隐私隔离。（2026-08-25）
+- [x] **T311 行程结果 UI**：已实现 loading、empty、queued/running、needs-input、failed、cancelled、error、ready 状态，每日时间线、目的地本地时间、预算、天气、来源有效期和中文警告；SSE 可续传并以单飞轮询补偿，authoritative Job 与终态 latch 防旧响应倒退。验收：移动端布局、重连、取消、状态、来源与可读文案测试通过。（2026-08-25）
+- [x] **T312 地图视图**：已使用独立浏览器 key、map ID 和 Google Maps AdvancedMarker 显示每日地点、顺序与 previous→current 交通段；脚本、key、map ID、坐标或地图加载失败时保留完整可访问列表。验收：marker、时区/交通语义及无地图 fallback 测试通过。（2026-08-25）
 
 ### M4：反馈、版本与编辑
 

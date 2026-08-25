@@ -29,6 +29,18 @@ class TripArchivedError(ApplicationError):
         )
 
 
+class TripLockedError(ApplicationError):
+    """Prevent editing requirements after confirmation starts planning."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=HTTPStatus.CONFLICT,
+            code="trip_locked",
+            title="Trip requirements are locked",
+            detail="Confirmed trip requirements cannot be modified.",
+        )
+
+
 class TripRevisionConflictError(ApplicationError):
     """Reject a patch based on a stale representation."""
 

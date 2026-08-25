@@ -3,8 +3,8 @@
 AI Travel Planner is a Web platform for building sourced, route-aware and
 budget-aware travel itineraries, then revising them from user feedback.
 
-The repository has completed the M1 requirement-management slice and the M2
-external-data and deterministic-planning capabilities. A user can
+The repository has completed the M1 requirement-management, M2 external-data,
+and M3 asynchronous initial-planning slices. A user can
 authenticate through Amazon Cognito, enter and confirm a structured travel
 request, and create, list, inspect, revise, or archive only their own Trips.
 The slice runs on a pooled SQLAlchemy transaction boundary with reversible
@@ -14,15 +14,17 @@ Google destination geocoding and Places search/details, Open-Meteo Commercial
 weather, and Google Routes matrices run behind that neutral boundary with
 bounded HTTP and distributed rate-limit policies. Canonical places retain
 licensed source metadata, while pure domain services validate schedules,
-optimize small day routes, and calculate integer-minor-unit budgets. Planning
-jobs, itinerary persistence, and Agent behavior remain outside this milestone.
+optimize small day routes, and calculate integer-minor-unit budgets. A durable
+PostgreSQL worker now runs a bounded structured Agents SDK workflow, publishes
+only validated immutable versions, streams resumable progress, and powers the
+itinerary, budget, source, warning, and map views.
 
 ## Product baseline
 
 - Initial market: Chinese-language travel planning for trips in Japan.
 - Frontend: Next.js, TypeScript strict mode, and Tailwind CSS.
 - Backend: Python, FastAPI, Pydantic, and PostgreSQL/PostGIS.
-- Agent orchestration: OpenAI Agents SDK, added only in its planned milestone.
+- Agent orchestration: OpenAI Agents SDK behind strict schemas and hard budgets.
 - Runtime: AWS Tokyo (`ap-northeast-1`).
 - External data: Google Places, Geocoding, Routes, and Maps plus Open-Meteo
   Commercial weather behind provider adapters.
@@ -30,16 +32,17 @@ jobs, itinerary persistence, and Agent behavior remain outside this milestone.
 See [the architecture](docs/architecture.md), [the development
 plan](docs/development-plan.md), [the CI policy](docs/ci.md), [the observability
 contract](docs/observability.md), and
-[ADR-0001](docs/adr/0001-mvp-platform-and-providers.md) before implementation.
+[ADR-0001](docs/adr/0001-mvp-platform-and-providers.md) and
+[ADR-0002](docs/adr/0002-async-planning-and-agent-runtime.md) before implementation.
 
 ## Repository layout
 
 ```text
 .
 ├── apps/
-│   └── web/                 # Cognito session, requirement form, confirmation
+│   └── web/                 # Cognito, requirements, progress, plan results
 ├── services/
-│   └── api/                 # Authenticated Trip API and future worker codebase
+│   └── api/                 # Authenticated API, worker, Agent workflow
 ├── packages/
 │   ├── api-client/          # OpenAPI-generated TypeScript client
 │   ├── shared-config/       # Shared TypeScript/tooling configuration
@@ -47,7 +50,7 @@ contract](docs/observability.md), and
 ├── infra/
 │   ├── docker/              # Local container guidance and version policy
 │   └── terraform/           # Cloud infrastructure when activated
-├── compose.yaml             # PostGIS, authenticated Redis, and API
+├── compose.yaml             # PostGIS, Redis, API, optional planning worker
 └── docs/
     ├── adr/                 # Architecture Decision Records
     ├── costs/               # Versioned cloud cost assumptions
@@ -114,6 +117,15 @@ Completed:
   that preserves locked starts and appointment windows.
 - T209: deterministic integer-minor-unit budget ranges, pricing bases,
   directed Decimal FX snapshots, contingency, and incomplete-data warnings.
+- T301–T303: leased/fenced PostgreSQL jobs, persisted resumable events, and
+  constrained immutable Plan/PlanVersion snapshot storage.
+- T304–T309: pinned Agents SDK runtime, strict model/tool boundaries, sourced
+  research, allowlisted composition, deterministic route/budget calculation,
+  and a bounded critic/publication gate.
+- T310: idempotent enqueue, polling/cancellation/SSE, and owner-scoped version
+  APIs for the first plan.
+- T311/T312: refresh-safe progress/results with timeline, transport, budget
+  assumptions, weather, citations, warnings, Advanced Markers, and list fallback.
 
 T002 includes:
 
@@ -128,8 +140,8 @@ T002 includes:
 Not yet available:
 
 - a concrete currency provider adapter;
-- planning jobs, itinerary/plan persistence, and SSE progress;
-- travel-planning Agent behavior.
+- feedback-driven replanning, version diff/activation, and manual locks (M4);
+- production retention, load/cost gates, and launch operations (M5).
 
 T005 was accepted by running `make infra-up` and direct PostGIS/Redis checks on
 a GitHub-hosted Ubuntu runner. T006 was accepted with an active GitHub ruleset
@@ -137,7 +149,8 @@ and a real failure-and-recovery exercise on pull request #1. T007 is covered by
 a deterministic HTTP → serialized carrier → worker child-span test. T101–T107
 form the completed M1 slice. T201–T209 form the completed M2 provider,
 canonical-place, schedule-validation, route-optimization, and
-budget-calculation slice.
+budget-calculation slice. T301–T312 form the completed M3 asynchronous initial
+planning slice; see [the planning API protocol](docs/api/planning.md).
 
 ## Requirements
 
@@ -162,11 +175,13 @@ the service README.
 ```bash
 make dev-web      # Next.js development server
 make dev-api      # FastAPI development server
+make dev-worker   # planning worker; run db-upgrade first
 make db-upgrade   # upgrade the configured PostgreSQL schema to Alembic head
 make db-current   # show the configured database revision
 make api-types-generate # export OpenAPI and regenerate TypeScript bindings
 make contract-check # verify both committed contract stages are current
 make infra-up     # PostGIS + Redis + API; wait and assert real readiness
+make infra-worker-up # optional Compose planning profile, after db-upgrade
 make infra-check  # repeat the readiness assertion
 make infra-down   # stop containers while preserving named volumes
 make structure    # zero-dependency skeleton validation

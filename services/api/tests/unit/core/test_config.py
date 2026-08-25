@@ -57,6 +57,15 @@ def test_settings_read_namespaced_environment(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setenv("TRAVEL_PLANNER_ROUTING_RATE_LIMIT_WINDOW_SECONDS", "30")
     monkeypatch.setenv("TRAVEL_PLANNER_ROUTING_RATE_LIMIT_BURST_ELEMENTS", "60")
     monkeypatch.setenv("TRAVEL_PLANNER_ROUTING_REDIS_TIMEOUT_SECONDS", "0.8")
+    openai_api_key = "test-openai-project-key-0123456789"
+    monkeypatch.setenv("TRAVEL_PLANNER_OPENAI_API_KEY", openai_api_key)
+    monkeypatch.setenv("TRAVEL_PLANNER_AGENT_MODEL", "gpt-5.4-mini-2026-03-17")
+    monkeypatch.setenv("TRAVEL_PLANNER_AGENT_MAX_TURNS", "5")
+    monkeypatch.setenv("TRAVEL_PLANNER_AGENT_MAX_TOTAL_TOKENS", "90000")
+    monkeypatch.setenv("TRAVEL_PLANNER_AGENT_MAX_TOOL_CALLS", "18")
+    monkeypatch.setenv("TRAVEL_PLANNER_AGENT_SDK_TRACING_ENABLED", "false")
+    monkeypatch.setenv("TRAVEL_PLANNER_PLANNING_JOB_LEASE_SECONDS", "150")
+    monkeypatch.setenv("TRAVEL_PLANNER_PLANNING_SSE_HEARTBEAT_SECONDS", "10")
     monkeypatch.setenv(
         "TRAVEL_PLANNER_DATABASE_URL",
         "postgresql://api:database-password@postgres:5432/travel",
@@ -118,6 +127,15 @@ def test_settings_read_namespaced_environment(monkeypatch: pytest.MonkeyPatch) -
     assert settings.routing_rate_limit_window_seconds == 30
     assert settings.routing_rate_limit_burst_elements == 60
     assert settings.routing_redis_timeout_seconds == 0.8
+    assert settings.openai_api_key is not None
+    assert settings.openai_api_key.get_secret_value() == openai_api_key
+    assert settings.agent_model == "gpt-5.4-mini-2026-03-17"
+    assert settings.agent_max_turns == 5
+    assert settings.agent_max_total_tokens == 90_000
+    assert settings.agent_max_tool_calls == 18
+    assert settings.agent_sdk_tracing_enabled is False
+    assert settings.planning_job_lease_seconds == 150
+    assert settings.planning_sse_heartbeat_seconds == 10
     assert settings.database_url.get_secret_value().endswith("@postgres:5432/travel")
     assert settings.database_pool_size == 7
     assert settings.database_max_overflow == 3
@@ -130,6 +148,7 @@ def test_settings_read_namespaced_environment(monkeypatch: pytest.MonkeyPatch) -
     assert "redis-password" not in repr(settings)
     assert google_maps_api_key not in repr(settings)
     assert open_meteo_api_key not in repr(settings)
+    assert openai_api_key not in repr(settings)
 
 
 @pytest.mark.parametrize("api_prefix", ["api/v1", "/api/v1/"])
@@ -410,6 +429,54 @@ def test_settings_reject_routing_batch_or_burst_policy_mismatch() -> None:
         Settings(
             routing_max_elements_per_http_call=51,
             routing_rate_limit_burst_elements=50,
+        )
+
+
+def test_settings_reject_invalid_openai_secret_without_disclosure() -> None:
+    """Model credentials remain masked even when startup validation rejects them."""
+    invalid_key = "valid-length-openai key with-space"
+    with pytest.raises(ValidationError, match="OpenAI API key") as captured:
+        Settings.model_validate({"openai_api_key": invalid_key})
+
+    assert invalid_key not in str(captured.value)
+    assert invalid_key not in captured.value.json()
+
+
+@pytest.mark.parametrize(
+    ("field_name", "value"),
+    [
+        ("agent_max_turns", 0),
+        ("agent_max_turns", 13),
+        ("agent_max_total_tokens", 999),
+        ("agent_max_output_tokens_per_call", 255),
+        ("agent_max_cost_microusd", 999),
+        ("agent_max_tool_calls", 0),
+        ("agent_tool_timeout_seconds", 30.1),
+        ("agent_wall_clock_timeout_seconds", 601),
+        ("agent_provider_max_attempts", 3),
+        ("agent_critic_repair_attempts", 4),
+        ("planning_job_max_attempts", 0),
+        ("planning_job_lease_seconds", 29),
+        ("planning_worker_poll_seconds", 30.1),
+        ("planning_sse_heartbeat_seconds", 31),
+        ("planning_sse_max_connection_seconds", 301),
+    ],
+)
+def test_settings_reject_unsafe_agent_and_job_limits(
+    field_name: str,
+    value: int | float,
+) -> None:
+    """Model spend, execution, retry, lease, and stream limits stay bounded."""
+    with pytest.raises(ValidationError):
+        Settings.model_validate({field_name: value})
+
+
+def test_settings_require_job_lease_to_outlive_agent_wall_clock() -> None:
+    """At-least-once recovery cannot reclaim a still-running bounded Agent call."""
+    with pytest.raises(ValidationError, match="lease must exceed"):
+        Settings(
+            agent_wall_clock_timeout_seconds=120,
+            planning_job_lease_seconds=120,
         )
 
 

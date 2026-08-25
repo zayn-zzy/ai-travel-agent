@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 
 import { clearTripDraft, type TripDraft } from "./draft";
 import {
@@ -11,6 +11,8 @@ import {
 } from "./trip-draft-provider";
 import {
   submitTripWithGeneratedClient,
+  startPlanWithSameOrigin,
+  type PlanStarter,
   type TripSubmissionResult,
   type TripSubmitter,
 } from "./submit-trip";
@@ -23,10 +25,12 @@ import {
 } from "./validation";
 
 type TripConfirmationProps = Readonly<{
+  startPlanning?: PlanStarter;
   submitTrip?: TripSubmitter;
 }>;
 
 export function TripConfirmation({
+  startPlanning = startPlanWithSameOrigin,
   submitTrip = submitTripWithGeneratedClient,
 }: TripConfirmationProps) {
   const router = useRouter();
@@ -34,6 +38,9 @@ export function TripConfirmation({
   const [submission, setSubmission] = useState<TripSubmissionResult | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submissionErrors, setSubmissionErrors] = useState<TripFormErrors>({});
+  const [createdTripId, setCreatedTripId] = useState<string | null>(null);
+  const [planningState, setPlanningState] = useState<"idle" | "starting" | "failed">("idle");
+  const idempotencyKey = useRef<string | null>(null);
 
   if (!hydrated) {
     return (
@@ -52,6 +59,10 @@ export function TripConfirmation({
   const pendingItems = pendingConfirmationItems(draft);
 
   async function confirmTrip() {
+    if (createdTripId !== null) {
+      await beginPlanning(createdTripId);
+      return;
+    }
     setSubmission(null);
     setSubmissionErrors({});
     if (formErrorMessages(clientErrors).length > 0) {
@@ -65,7 +76,9 @@ export function TripConfirmation({
       const result = await submitTrip(draft);
       setSubmission(result);
       if (result.kind === "success") {
+        setCreatedTripId(result.trip.id);
         clearTripDraft();
+        await beginPlanning(result.trip.id);
       } else if (result.kind === "problem") {
         setSubmissionErrors(problemDetailsToFormErrors(result.problem));
       }
@@ -74,9 +87,23 @@ export function TripConfirmation({
     }
   }
 
+  async function beginPlanning(tripId: string) {
+    setPlanningState("starting");
+    idempotencyKey.current ??= createIdempotencyKey();
+    try {
+      const plan = await startPlanning(tripId, idempotencyKey.current);
+      router.push(`/plans/${encodeURIComponent(plan.planId)}?job=${encodeURIComponent(plan.jobId)}`);
+    } catch {
+      setPlanningState("failed");
+    }
+  }
+
   function startOver() {
     setSubmission(null);
     setSubmissionErrors({});
+    setCreatedTripId(null);
+    setPlanningState("idle");
+    idempotencyKey.current = null;
     resetDraft();
     router.replace("/trips/new");
   }
@@ -92,7 +119,7 @@ export function TripConfirmation({
             请确认规划边界与待补充信息
           </h1>
           <p className="mt-3 max-w-3xl leading-7 text-slate-300">
-            提交后系统只保存结构化旅行需求，不会在本步骤调用地点、天气或规划 Agent。
+            确认后会先保存结构化旅行需求，并立即创建可刷新恢复的异步规划任务；地点、天气和预算核实会在任务中进行。
           </p>
         </header>
 
@@ -199,7 +226,11 @@ export function TripConfirmation({
               )}
             </section>
 
-            <SubmissionStatus errors={errorMessages} submission={submission} />
+            <SubmissionStatus
+              errors={errorMessages}
+              planningState={planningState}
+              submission={submission}
+            />
 
             <div className="rounded-3xl border border-white/10 bg-white/5 p-5">
               {errorMessages.length > 0 ? (
@@ -207,15 +238,17 @@ export function TripConfirmation({
               ) : null}
               <button
                 className="mt-3 min-h-11 w-full rounded-full bg-cyan-300 px-5 py-2.5 font-semibold text-slate-950 transition hover:bg-cyan-200 focus:outline-none focus:ring-2 focus:ring-cyan-200 disabled:cursor-wait disabled:opacity-60"
-                disabled={submitting || submission?.kind === "success"}
+                disabled={submitting || planningState === "starting"}
                 onClick={confirmTrip}
                 type="button"
               >
                 {submitting
                   ? "正在提交…"
-                  : submission?.kind === "success"
-                    ? "需求已保存"
-                    : "确认并保存需求"}
+                  : planningState === "starting"
+                    ? "正在启动规划…"
+                    : createdTripId !== null
+                      ? "重新启动规划"
+                    : "确认需求并开始规划"}
               </button>
               <button
                 className="mt-3 min-h-11 w-full rounded-full border border-white/15 px-5 py-2.5 text-sm font-semibold text-slate-200 hover:bg-white/10 focus:outline-none focus:ring-2 focus:ring-cyan-200"
@@ -293,8 +326,13 @@ function DescriptionList({ items }: Readonly<{ items: readonly (readonly [string
 
 function SubmissionStatus({
   errors,
+  planningState,
   submission,
-}: Readonly<{ errors: readonly string[]; submission: TripSubmissionResult | null }>) {
+}: Readonly<{
+  errors: readonly string[];
+  planningState: "idle" | "starting" | "failed";
+  submission: TripSubmissionResult | null;
+}>) {
   if (submission?.kind === "success") {
     return (
       <section
@@ -302,10 +340,17 @@ function SubmissionStatus({
         className="rounded-3xl border border-emerald-300/30 bg-emerald-950/30 p-5"
         role="status"
       >
-        <h2 className="font-semibold text-emerald-200">旅行需求已保存</h2>
+        <h2 className="font-semibold text-emerald-200">
+          {planningState === "failed" ? "旅行需求已保存，但规划尚未启动" : "旅行需求已保存"}
+        </h2>
         <p className="mt-2 break-all text-sm text-emerald-50/90">
           需求编号：{submission.trip.id}；状态：{submission.trip.status}
         </p>
+        {planningState === "failed" ? (
+          <p className="mt-2 text-sm leading-6 text-amber-100">
+            没有重复创建需求。请使用下方按钮重试启动规划。
+          </p>
+        ) : null}
       </section>
     );
   }
@@ -419,4 +464,12 @@ function paceLabel(pace: TripDraft["pace"]): string {
 
 function safeTraceId(traceId: string): boolean {
   return /^[0-9a-f]{32}$/.test(traceId);
+}
+
+function createIdempotencyKey(): string {
+  if (typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join("");
 }

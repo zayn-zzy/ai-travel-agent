@@ -9,7 +9,7 @@ COMPOSE := $(DOCKER) compose
 DB_UPGRADE_TARGET ?= head
 DB_DOWNGRADE_TARGET ?= -1
 
-.PHONY: help bootstrap install-web install-api dev-web dev-api db-upgrade db-downgrade db-current infra-up infra-check infra-status infra-down api-types-generate contract-check build lint lint-api typecheck typecheck-api test test-api check check-ci check-api structure clean _require-docker
+.PHONY: help bootstrap install-web install-api dev-web dev-api dev-worker db-upgrade db-downgrade db-current infra-up infra-worker-up infra-check infra-status infra-down api-types-generate contract-check build lint lint-api typecheck typecheck-api test test-api check check-ci check-api structure clean _require-docker
 
 help: ## Show available commands.
 	@awk 'BEGIN {FS = ":.*## "; printf "Usage: make <target>\n\nTargets:\n"} /^[a-zA-Z_-]+:.*## / {printf "  %-14s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -34,6 +34,10 @@ dev-web: ## Start the Next.js development server.
 dev-api: ## Start the FastAPI development server.
 	$(VENV)/bin/python -m uvicorn travel_planner.main:app --app-dir $(API_DIR)/src --reload
 
+dev-worker: ## Start the asynchronous planning worker (run db-upgrade first).
+	TRAVEL_PLANNER_WORKER_FACTORY=travel_planner.agents.worker_runtime:create_runtime \
+		$(VENV)/bin/python -m travel_planner.jobs.worker
+
 db-upgrade: ## Upgrade the configured database (DB_UPGRADE_TARGET defaults to head).
 	$(VENV)/bin/alembic -c $(API_DIR)/alembic.ini upgrade $(DB_UPGRADE_TARGET)
 
@@ -56,6 +60,9 @@ _require-docker:
 infra-up: _require-docker ## Build and start PostGIS, Redis, and the API, then verify readiness.
 	$(COMPOSE) up --detach --build --wait --wait-timeout 120
 	@$(MAKE) --no-print-directory infra-check
+
+infra-worker-up: _require-docker ## Start the optional planning worker after an explicit migration.
+	$(COMPOSE) --profile planning up --detach --build worker
 
 infra-check: _require-docker ## Verify the running API reports both infrastructure dependencies ready.
 	@api_address="$$( $(COMPOSE) port api 8000 )"; \

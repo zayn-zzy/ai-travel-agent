@@ -1,15 +1,17 @@
 # AI Travel Planner API
 
-FastAPI service for the M1 AI Travel Planner requirement-management slice and
-the complete T201–T209 M2 data/deterministic capability slice. It contains real PostgreSQL/PostGIS and Redis probes, the T007
+FastAPI and worker service for the completed M1–M3 AI Travel Planner slices. It
+contains real PostgreSQL/PostGIS and Redis probes, the T007
 observability/error boundary, pooled SQLAlchemy transactions, reversible User/Trip migrations,
 Amazon Cognito access-token validation, owner-scoped Trip use cases, and strict
 provider-neutral DTOs and Protocol ports. Google destination geocoding and
 Places search/details, Open-Meteo Commercial weather, and Google Routes
 matrices are concrete adapters. Canonical place/source persistence, schedule
 validation, small-day route optimization, and integer budget calculation are
-implemented; queue execution, a concrete currency adapter, Plan models, and
-Agent behavior remain excluded until their dedicated milestones.
+implemented. M3 adds durable leased/fenced planning jobs, resumable SSE,
+immutable Plan versions, a bounded structured Agents SDK workflow, atomic
+publication, and owner-scoped plan APIs. A concrete currency adapter and
+feedback replanning remain future work.
 
 ## Requirements
 
@@ -68,11 +70,14 @@ the versioned business API:
   private collector route or security-group rule exists.
 
 PostgreSQL readiness runs through the application-owned SQLAlchemy pool. The
-readiness probe continues to use a short-lived Redis client. T202 exposes an
-async resource factory that creates one bounded HTTPX pool and async Redis pool,
-injects them through narrow cache/rate-limit protocols, and closes both on exit.
-A planning worker will enter that factory when geocoding is wired into its
-dedicated milestone.
+readiness probe continues to use a short-lived Redis client. Provider factories
+create bounded HTTPX/Redis resources; the planning runtime enters all four only
+while a claimed job runs and closes them on every outcome.
+
+Run `make db-upgrade` before asynchronous work, then use `make dev-worker`.
+Compose keeps the worker in the optional `planning` profile; after the explicit
+migration, `make infra-worker-up` starts it without changing the API's separate
+migration boundary.
 
 ## Authentication and Trip API
 
@@ -95,6 +100,10 @@ Authenticated endpoints under the default `/api/v1` prefix are:
 - `GET /trips/{trip_id}` — read an owned Trip;
 - `PATCH /trips/{trip_id}` — update an unarchived Trip with `revision`;
 - `DELETE /trips/{trip_id}` — archive rather than physically delete it.
+
+M3 adds idempotent initial planning, polling, cancellation, persisted SSE, and
+immutable Plan/version reads. See
+[`docs/api/planning.md`](../../docs/api/planning.md) for the recovery protocol.
 
 All controlled and framework failures use `application/problem+json`. Request
 validation locations intentionally expose only the request source (for example
@@ -145,6 +154,11 @@ PostgreSQL uses `geography(Point,4326)` with an explicit GiST index; the local
 SQLite migration path uses a text variant so the full empty-database round trip
 remains deterministic. Nearby search is PostgreSQL/PostGIS-only and returns
 only places with a non-expired location citation.
+
+Revision `0004_async_planning` adds Plans, leased jobs/events, immutable version
+graphs, cost/source bindings, and privacy-minimized AgentRun audits. Database
+triggers reject snapshot update/delete operations; composite foreign keys keep
+current, based-on, job, day, item, and cost links inside their owner.
 
 ## OpenAPI contract
 
@@ -363,12 +377,11 @@ Framework, validation, controlled application, and unexpected errors return a
 sanitized `application/problem+json` response with stable `code`, `request_id`,
 and `trace_id` fields.
 
-Before T301 publishes a task, it must call `capture_correlation()` and serialize
-the resulting strict `CorrelationCarrier` beside the message. The future worker
-must deserialize it and invoke `run_observed_worker()` with a code-owned
-`WorkerOperation` so its consumer span and logs remain linked to the originating
-API span without unbounded metric labels. This contract does not enqueue work
-by itself.
+T301 serializes `capture_correlation()` beside each durable job. The worker
+deserializes it and invokes `run_observed_worker()` with a code-owned
+`WorkerOperation`, so its consumer span and logs remain linked to the originating
+API span without unbounded metric labels. Agent audits retain only hashes,
+bounded stage usage, tokens, estimated cost, tool counts, and stable status.
 
 Do not expose `/metrics` through a public production route. Do not add request,
 trace, job, user, destination, raw path, or exception values to Prometheus
@@ -391,6 +404,8 @@ Container acceptance is separate so the normal suite remains Docker-independent:
 
 ```bash
 make infra-up       # build/start/wait, then assert both real checks are ready
+make db-upgrade     # explicit schema migration before business work
+make infra-worker-up # start the optional planning profile
 make infra-check    # repeat the readiness assertion
 make infra-status
 make infra-down     # preserve PostgreSQL and Redis named volumes
@@ -416,8 +431,9 @@ administrative disposable test database.
   boundaries. Provider DTOs and adapter imports stay out of domains.
 - `persistence/`: declarative User/Trip/Place/Source mappings, pooled
   engine/session factory, and the request transaction boundary.
-- `jobs/` and `agents/`: asynchronous planning and Agent orchestration added in
-  their dedicated milestones.
+- `jobs/`: durable queue state, leases/fencing, SSE events, cancellation, and
+  the executable worker; `agents/`: strict schemas, SDK adapter, sourced
+  research, composition, optimization, critic, and worker runtime.
 - `observability/`: JSON logging, W3C propagation, app-scoped metrics, HTTP
   middleware, and the transport-neutral worker execution wrapper.
 

@@ -43,6 +43,8 @@ from travel_planner.persistence.base import Base
 if TYPE_CHECKING:
     from sqlalchemy.sql.compiler import SQLCompiler
 
+    from travel_planner.persistence.planning_models import Plan
+
 MAX_TRIP_DAYS = 31
 MAX_PARTY_SIZE = 20
 
@@ -275,6 +277,12 @@ class Trip(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         passive_deletes=True,
     )
     preferences: Mapped[list[TripPreference]] = relationship(
+        back_populates="trip",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    plans: Mapped[list[Plan]] = relationship(
+        "Plan",
         back_populates="trip",
         cascade="all, delete-orphan",
         passive_deletes=True,
