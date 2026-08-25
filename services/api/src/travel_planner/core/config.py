@@ -70,6 +70,29 @@ class Settings(BaseSettings):
     places_rate_limit_window_seconds: int = Field(default=60, ge=1, le=3_600)
     places_rate_limit_burst: int = Field(default=5, ge=1, le=100)
     places_redis_timeout_seconds: float = Field(default=0.5, gt=0, le=2)
+    open_meteo_api_key: SecretStr | None = None
+    weather_timeout_seconds: float = Field(default=5.0, gt=0, le=15)
+    weather_forecast_horizon_days: int = Field(default=16, ge=1, le=16)
+    weather_forecast_cache_ttl_seconds: int = Field(default=1_800, ge=30, le=86_400)
+    weather_climate_cache_ttl_seconds: int = Field(
+        default=2_592_000,
+        ge=86_400,
+        le=31_536_000,
+    )
+    weather_negative_cache_ttl_seconds: int = Field(default=300, ge=30, le=3_600)
+    weather_rate_limit_requests: int = Field(default=300, ge=1, le=1_000)
+    weather_rate_limit_window_seconds: int = Field(default=60, ge=1, le=3_600)
+    # Open-Meteo bills each started 14-day block as one API call. A legal
+    # 31-day contract request therefore needs room for three atomic tokens.
+    weather_rate_limit_burst: int = Field(default=10, ge=3, le=100)
+    weather_redis_timeout_seconds: float = Field(default=0.5, gt=0, le=2)
+    routing_timeout_seconds: float = Field(default=5.0, gt=0, le=15)
+    routing_result_freshness_seconds: int = Field(default=300, ge=30, le=3_600)
+    routing_max_elements_per_http_call: int = Field(default=100, ge=1, le=100)
+    routing_rate_limit_elements: int = Field(default=1_000, ge=1, le=1_000)
+    routing_rate_limit_window_seconds: int = Field(default=60, ge=1, le=3_600)
+    routing_rate_limit_burst_elements: int = Field(default=100, ge=1, le=100)
+    routing_redis_timeout_seconds: float = Field(default=0.5, gt=0, le=2)
     database_url: SecretStr = Field(default=SecretStr(LOCAL_DATABASE_URL))
     database_pool_size: int = Field(default=5, ge=1, le=20)
     database_max_overflow: int = Field(default=5, ge=0, le=20)
@@ -99,7 +122,12 @@ class Settings(BaseSettings):
         if not isinstance(data, dict):
             return data
         masked_data = dict(data)
-        for field_name in ("database_url", "redis_url", "google_maps_api_key"):
+        for field_name in (
+            "database_url",
+            "redis_url",
+            "google_maps_api_key",
+            "open_meteo_api_key",
+        ):
             value = masked_data.get(field_name)
             if isinstance(value, str):
                 masked_data[field_name] = SecretStr(value)
@@ -154,6 +182,17 @@ class Settings(BaseSettings):
             raise ValueError("Google Maps API key has an invalid format")
         return value
 
+    @field_validator("open_meteo_api_key")
+    @classmethod
+    def validate_open_meteo_api_key(cls, value: SecretStr | None) -> SecretStr | None:
+        """Reject empty or control-bearing commercial weather credentials."""
+        if value is None:
+            return None
+        raw_value = value.get_secret_value()
+        if not 8 <= len(raw_value) <= 255 or any(ord(character) < 33 for character in raw_value):
+            raise ValueError("Open-Meteo API key has an invalid format")
+        return value
+
     @model_validator(mode="after")
     def reject_local_urls_in_deployed_environments(self) -> Settings:
         """Prevent public local placeholders from reaching deployed environments."""
@@ -192,6 +231,22 @@ class Settings(BaseSettings):
         """Each Places method uses a bucket that respects the same bounded policy."""
         if self.places_rate_limit_burst > self.places_rate_limit_requests:
             raise ValueError("places rate-limit burst cannot exceed requests per window")
+        return self
+
+    @model_validator(mode="after")
+    def validate_weather_rate_policy(self) -> Settings:
+        """Forecast and climate buckets share one bounded admission policy."""
+        if self.weather_rate_limit_burst > self.weather_rate_limit_requests:
+            raise ValueError("weather rate-limit burst cannot exceed requests per window")
+        return self
+
+    @model_validator(mode="after")
+    def validate_routing_rate_policy(self) -> Settings:
+        """One matrix tile and its element cost must fit the local burst budget."""
+        if self.routing_rate_limit_burst_elements > self.routing_rate_limit_elements:
+            raise ValueError("routing rate-limit burst cannot exceed elements per window")
+        if self.routing_max_elements_per_http_call > self.routing_rate_limit_burst_elements:
+            raise ValueError("routing HTTP batch cannot exceed rate-limit burst elements")
         return self
 
 

@@ -39,6 +39,24 @@ def test_settings_read_namespaced_environment(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setenv("TRAVEL_PLANNER_PLACES_RATE_LIMIT_WINDOW_SECONDS", "30")
     monkeypatch.setenv("TRAVEL_PLANNER_PLACES_RATE_LIMIT_BURST", "3")
     monkeypatch.setenv("TRAVEL_PLANNER_PLACES_REDIS_TIMEOUT_SECONDS", "0.65")
+    open_meteo_api_key = "test-open-meteo-key-0123456789"
+    monkeypatch.setenv("TRAVEL_PLANNER_OPEN_METEO_API_KEY", open_meteo_api_key)
+    monkeypatch.setenv("TRAVEL_PLANNER_WEATHER_TIMEOUT_SECONDS", "4.5")
+    monkeypatch.setenv("TRAVEL_PLANNER_WEATHER_FORECAST_HORIZON_DAYS", "15")
+    monkeypatch.setenv("TRAVEL_PLANNER_WEATHER_FORECAST_CACHE_TTL_SECONDS", "900")
+    monkeypatch.setenv("TRAVEL_PLANNER_WEATHER_CLIMATE_CACHE_TTL_SECONDS", "864000")
+    monkeypatch.setenv("TRAVEL_PLANNER_WEATHER_NEGATIVE_CACHE_TTL_SECONDS", "120")
+    monkeypatch.setenv("TRAVEL_PLANNER_WEATHER_RATE_LIMIT_REQUESTS", "200")
+    monkeypatch.setenv("TRAVEL_PLANNER_WEATHER_RATE_LIMIT_WINDOW_SECONDS", "30")
+    monkeypatch.setenv("TRAVEL_PLANNER_WEATHER_RATE_LIMIT_BURST", "8")
+    monkeypatch.setenv("TRAVEL_PLANNER_WEATHER_REDIS_TIMEOUT_SECONDS", "0.7")
+    monkeypatch.setenv("TRAVEL_PLANNER_ROUTING_TIMEOUT_SECONDS", "4.25")
+    monkeypatch.setenv("TRAVEL_PLANNER_ROUTING_RESULT_FRESHNESS_SECONDS", "240")
+    monkeypatch.setenv("TRAVEL_PLANNER_ROUTING_MAX_ELEMENTS_PER_HTTP_CALL", "50")
+    monkeypatch.setenv("TRAVEL_PLANNER_ROUTING_RATE_LIMIT_ELEMENTS", "800")
+    monkeypatch.setenv("TRAVEL_PLANNER_ROUTING_RATE_LIMIT_WINDOW_SECONDS", "30")
+    monkeypatch.setenv("TRAVEL_PLANNER_ROUTING_RATE_LIMIT_BURST_ELEMENTS", "60")
+    monkeypatch.setenv("TRAVEL_PLANNER_ROUTING_REDIS_TIMEOUT_SECONDS", "0.8")
     monkeypatch.setenv(
         "TRAVEL_PLANNER_DATABASE_URL",
         "postgresql://api:database-password@postgres:5432/travel",
@@ -82,6 +100,24 @@ def test_settings_read_namespaced_environment(monkeypatch: pytest.MonkeyPatch) -
     assert settings.places_rate_limit_window_seconds == 30
     assert settings.places_rate_limit_burst == 3
     assert settings.places_redis_timeout_seconds == 0.65
+    assert settings.open_meteo_api_key is not None
+    assert settings.open_meteo_api_key.get_secret_value() == open_meteo_api_key
+    assert settings.weather_timeout_seconds == 4.5
+    assert settings.weather_forecast_horizon_days == 15
+    assert settings.weather_forecast_cache_ttl_seconds == 900
+    assert settings.weather_climate_cache_ttl_seconds == 864_000
+    assert settings.weather_negative_cache_ttl_seconds == 120
+    assert settings.weather_rate_limit_requests == 200
+    assert settings.weather_rate_limit_window_seconds == 30
+    assert settings.weather_rate_limit_burst == 8
+    assert settings.weather_redis_timeout_seconds == 0.7
+    assert settings.routing_timeout_seconds == 4.25
+    assert settings.routing_result_freshness_seconds == 240
+    assert settings.routing_max_elements_per_http_call == 50
+    assert settings.routing_rate_limit_elements == 800
+    assert settings.routing_rate_limit_window_seconds == 30
+    assert settings.routing_rate_limit_burst_elements == 60
+    assert settings.routing_redis_timeout_seconds == 0.8
     assert settings.database_url.get_secret_value().endswith("@postgres:5432/travel")
     assert settings.database_pool_size == 7
     assert settings.database_max_overflow == 3
@@ -93,6 +129,7 @@ def test_settings_read_namespaced_environment(monkeypatch: pytest.MonkeyPatch) -
     assert "database-password" not in repr(settings)
     assert "redis-password" not in repr(settings)
     assert google_maps_api_key not in repr(settings)
+    assert open_meteo_api_key not in repr(settings)
 
 
 @pytest.mark.parametrize("api_prefix", ["api/v1", "/api/v1/"])
@@ -285,6 +322,95 @@ def test_settings_reject_places_burst_above_window_budget() -> None:
     """Each Places method bucket cannot overspend its whole-window quota."""
     with pytest.raises(ValidationError, match="cannot exceed"):
         Settings(places_rate_limit_requests=4, places_rate_limit_burst=5)
+
+
+@pytest.mark.parametrize(
+    ("field_name", "value"),
+    [
+        ("weather_timeout_seconds", 0),
+        ("weather_timeout_seconds", 15.1),
+        ("weather_forecast_horizon_days", 0),
+        ("weather_forecast_horizon_days", 17),
+        ("weather_forecast_cache_ttl_seconds", 29),
+        ("weather_forecast_cache_ttl_seconds", 86_401),
+        ("weather_climate_cache_ttl_seconds", 86_399),
+        ("weather_climate_cache_ttl_seconds", 31_536_001),
+        ("weather_negative_cache_ttl_seconds", 29),
+        ("weather_negative_cache_ttl_seconds", 3_601),
+        ("weather_rate_limit_requests", 0),
+        ("weather_rate_limit_requests", 1_001),
+        ("weather_rate_limit_window_seconds", 0),
+        ("weather_rate_limit_window_seconds", 3_601),
+        ("weather_rate_limit_burst", 0),
+        ("weather_rate_limit_burst", 2),
+        ("weather_rate_limit_burst", 101),
+        ("weather_redis_timeout_seconds", 0),
+        ("weather_redis_timeout_seconds", 2.1),
+    ],
+)
+def test_settings_reject_unsafe_weather_limits(
+    field_name: str,
+    value: int | float,
+) -> None:
+    """Weather time, cache, quota, and Redis policies remain bounded."""
+    with pytest.raises(ValidationError):
+        Settings.model_validate({field_name: value})
+
+
+def test_settings_reject_invalid_weather_secrets_without_disclosure() -> None:
+    """Commercial weather credentials are always masked in startup failures."""
+    for invalid_key in ("", "short", "valid-key-with-space 123"):
+        with pytest.raises(ValidationError, match="Open-Meteo API key") as captured:
+            Settings.model_validate({"open_meteo_api_key": invalid_key})
+
+        if invalid_key:
+            assert invalid_key not in str(captured.value)
+            assert invalid_key not in captured.value.json()
+
+
+def test_settings_reject_weather_burst_above_window_budget() -> None:
+    """Each weather method bucket stays inside the configured window budget."""
+    with pytest.raises(ValidationError, match="cannot exceed"):
+        Settings(weather_rate_limit_requests=4, weather_rate_limit_burst=5)
+
+
+@pytest.mark.parametrize(
+    ("field_name", "value"),
+    [
+        ("routing_timeout_seconds", 0),
+        ("routing_timeout_seconds", 15.1),
+        ("routing_result_freshness_seconds", 29),
+        ("routing_result_freshness_seconds", 3_601),
+        ("routing_max_elements_per_http_call", 0),
+        ("routing_max_elements_per_http_call", 101),
+        ("routing_rate_limit_elements", 0),
+        ("routing_rate_limit_elements", 1_001),
+        ("routing_rate_limit_window_seconds", 0),
+        ("routing_rate_limit_window_seconds", 3_601),
+        ("routing_rate_limit_burst_elements", 0),
+        ("routing_rate_limit_burst_elements", 101),
+        ("routing_redis_timeout_seconds", 0),
+        ("routing_redis_timeout_seconds", 2.1),
+    ],
+)
+def test_settings_reject_unsafe_routing_limits(
+    field_name: str,
+    value: int | float,
+) -> None:
+    """Route batching, freshness, quota, and Redis policies remain bounded."""
+    with pytest.raises(ValidationError):
+        Settings.model_validate({field_name: value})
+
+
+def test_settings_reject_routing_batch_or_burst_policy_mismatch() -> None:
+    """A tile can never require more tokens than one local burst can admit."""
+    with pytest.raises(ValidationError, match="cannot exceed"):
+        Settings(routing_rate_limit_elements=9, routing_rate_limit_burst_elements=10)
+    with pytest.raises(ValidationError, match="batch cannot exceed"):
+        Settings(
+            routing_max_elements_per_http_call=51,
+            routing_rate_limit_burst_elements=50,
+        )
 
 
 @pytest.mark.parametrize(

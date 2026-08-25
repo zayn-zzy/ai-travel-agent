@@ -35,6 +35,12 @@ class RouteElementStatus(str, Enum):
     UNAVAILABLE = "unavailable"
 
 
+class RouteNotice(str, Enum):
+    """Provider-neutral safety notices that consumers must render."""
+
+    WALKING_ROUTE_CAUTION = "walking_route_caution"
+
+
 class RouteWaypoint(ProviderDTO):
     """A caller-owned matrix identifier paired with a coordinate."""
 
@@ -136,6 +142,7 @@ class RouteMatrixResult(ProviderDTO):
         Field(min_length=1, max_length=MAX_MATRIX_ELEMENTS),
     ]
     source: SourceMetadata
+    notices: Annotated[tuple[RouteNotice, ...], Field(max_length=5)] = ()
 
     @model_validator(mode="after")
     def validate_complete_matrix(self) -> RouteMatrixResult:
@@ -154,6 +161,8 @@ class RouteMatrixResult(ProviderDTO):
             raise ValueError("route matrix pairs must be unique")
         if actual_pairs != expected_pairs:
             raise ValueError("route matrix must contain every declared origin/destination pair")
+        if len(set(self.notices)) != len(self.notices):
+            raise ValueError("route notices must be unique")
         return self
 
 

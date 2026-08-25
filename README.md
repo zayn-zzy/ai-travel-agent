@@ -3,18 +3,19 @@
 AI Travel Planner is a Web platform for building sourced, route-aware and
 budget-aware travel itineraries, then revising them from user feedback.
 
-The repository has completed the M1 requirement-management slice, the T201
-external-data contract boundary, and the T202/T203 geocoding and Places
-adapters. A user can
+The repository has completed the M1 requirement-management slice and the M2
+external-data and deterministic-planning capabilities. A user can
 authenticate through Amazon Cognito, enter and confirm a structured travel
 request, and create, list, inspect, revise, or archive only their own Trips.
 The slice runs on a pooled SQLAlchemy transaction boundary with reversible
 Alembic migrations and a generated OpenAPI TypeScript client. Provider-neutral
 Places, Weather, Geocoding, Routing, and Currency DTOs and ports are available.
-Google destination geocoding and Places search/details run behind that neutral
-boundary with bounded HTTP and distributed rate-limit policies. The remaining
-provider adapters, planning jobs, itinerary models, and Agent behavior remain
-outside this milestone.
+Google destination geocoding and Places search/details, Open-Meteo Commercial
+weather, and Google Routes matrices run behind that neutral boundary with
+bounded HTTP and distributed rate-limit policies. Canonical places retain
+licensed source metadata, while pure domain services validate schedules,
+optimize small day routes, and calculate integer-minor-unit budgets. Planning
+jobs, itinerary persistence, and Agent behavior remain outside this milestone.
 
 ## Product baseline
 
@@ -23,8 +24,8 @@ outside this milestone.
 - Backend: Python, FastAPI, Pydantic, and PostgreSQL/PostGIS.
 - Agent orchestration: OpenAI Agents SDK, added only in its planned milestone.
 - Runtime: AWS Tokyo (`ap-northeast-1`).
-- External data: Google Places, Geocoding, Routes, Weather, and Maps APIs behind
-  provider adapters.
+- External data: Google Places, Geocoding, Routes, and Maps plus Open-Meteo
+  Commercial weather behind provider adapters.
 
 See [the architecture](docs/architecture.md), [the development
 plan](docs/development-plan.md), [the CI policy](docs/ci.md), [the observability
@@ -98,6 +99,21 @@ Completed:
 - T203: Google Places API (New) autocomplete, text/category search, and details
   normalization with stable deduplication, per-fact freshness/attribution, and
   independent per-method distributed rate limits.
+- T204: Open-Meteo Commercial forecast and CMIP6 long-range climate-estimate
+  fallback with semantic result labels, normalized CC BY caching, attribution,
+  and independent forecast/climate rate limits.
+- T205: Google Routes matrix adapter with walking/driving/transit capability
+  discovery, deterministic tiling, request-local coordinate deduplication,
+  element-based quota admission, and recognizable per-cell degradation.
+- T206: canonical Place/provider-reference/Source/citation persistence, a
+  reversible PostGIS migration, GiST geography index, and fresh-source nearby
+  queries.
+- T207: deterministic IANA-timezone schedule, opening-hours, overlap,
+  cross-day, travel, buffer, and DST validation.
+- T208: bounded cheapest-insertion plus local-search day-route optimization
+  that preserves locked starts and appointment windows.
+- T209: deterministic integer-minor-unit budget ranges, pricing bases,
+  directed Decimal FX snapshots, contingency, and incomplete-data warnings.
 
 T002 includes:
 
@@ -111,7 +127,7 @@ T002 includes:
 
 Not yet available:
 
-- weather, route, and currency provider adapters;
+- a concrete currency provider adapter;
 - planning jobs, itinerary/plan persistence, and SSE progress;
 - travel-planning Agent behavior.
 
@@ -119,8 +135,9 @@ T005 was accepted by running `make infra-up` and direct PostGIS/Redis checks on
 a GitHub-hosted Ubuntu runner. T006 was accepted with an active GitHub ruleset
 and a real failure-and-recovery exercise on pull request #1. T007 is covered by
 a deterministic HTTP → serialized carrier → worker child-span test. T101–T107
-form the completed M1 slice; T201 establishes the M2 provider boundary, and
-T202/T203 implement destination geocoding and place discovery.
+form the completed M1 slice. T201–T209 form the completed M2 provider,
+canonical-place, schedule-validation, route-optimization, and
+budget-calculation slice.
 
 ## Requirements
 

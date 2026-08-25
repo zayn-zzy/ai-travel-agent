@@ -48,12 +48,12 @@
 - [x] **T201 Provider 协议**：已定义严格、冻结且供应商无关的 Places、Weather、Geocoding、Routing、Currency Pydantic DTO 与异步结构化 Protocol；Places 覆盖 autocomplete 会话、文本/Nearby 搜索和显式详情结果，供应商调用及空结果统一携带 opaque reference、UTC 获取/过期时间和纯文本署名，预期的无结果/歧义/无路线/天气不可用使用显式状态，技术故障使用稳定错误分类及集中 retryability。验收：typed fake 覆盖五类协议，DTO 不变量测试和 AST 架构门禁阻止领域层导入 adapter、HTTP SDK 或供应商特有类型。（2026-08-24）
 - [x] **T202 地理编码适配器**：已实现 Google Geocoding API v3 目的地解析与严格响应归一化；去重后显式区分 matched、no_result 和 ambiguous，不默认选择歧义候选。共享 Redis 仅缓存 HMAC 键下唯一、非 partial match 的坐标/引用，不缓存无结果、原始响应、明文查询或格式化地址；缓存命中以 `coordinates_only`/`user_input` 显式降级。真实调用前使用 Redis 时钟、独立 burst 上限和原子 token bucket 限流。HTTP/总时限、响应大小、坐标 TTL 和配额均有配置上界，技术故障映射为不泄露 URL、密钥或 provider body 的 `ProviderError`。验收：成功、无结果、歧义、超时、缓存、限流及安全错误测试通过。（2026-08-24）
 - [x] **T203 地点搜索适配器**：已实现 Google Places API (New) autocomplete、Text Search、分类 Nearby Search 和完整详情归一化；固定 HTTPS endpoint/FieldMask，API key 仅放 header，三种操作使用独立 Redis token bucket。候选按 opaque place ID 稳定去重并保留供应商顺序，query 加多分类采用一次 Text Search 后的标准分类 OR 过滤，未知类型归入 other。每个地点事实携带同次 UTC 新鲜度、Google Maps/第三方署名及可用 source URL；开放时间明确区分未知、已知关闭、常规跨夜和 24×7。遵守 Places 条款不缓存名称、地址、分类、评分、开放时间或负结果，完整详情字段的 Enterprise SKU 成本已写入 ADR。验收：搜索/详情、来源追踪、去重、营业时间、超时、限流、错误安全和三个独立配额桶测试通过。（2026-08-24）
-- [ ] **T204 天气适配器**：实现预报与远期气候降级策略。验收：明确区分 forecast/climate normal/unavailable。
-- [ ] **T205 路线矩阵适配器**：支持步行、公共交通/驾车的能力检测、批量和缓存。验收：超限拆批，失败返回可识别降级。
-- [ ] **T206 Place 与 Source 模型**：实现标准地点、provider references、citation 与空间索引。验收：迁移及附近查询测试通过。
-- [ ] **T207 时间与开放冲突验证器**：检查时区、重叠、营业时间、缓冲和跨日。验收：边界日期与夏令时测试通过。
-- [ ] **T208 路线优化器 v1**：实现小规模日内启发式排序并尊重锁定/预约。验收：固定输入确定输出，且不破坏硬约束。
-- [ ] **T209 预算引擎 v1**：实现费用分类、每人/每晚规则、币种快照、区间和缓冲。验收：整数金额及人数/晚数测试通过。
+- [x] **T204 天气适配器**：已接入 Open-Meteo Commercial Professional；整段日期窗口只返回 forecast 或明确标注的 CMIP6 远期气候估计，过去/超覆盖范围与供应商无覆盖分别返回可识别 unavailable。归一化缓存使用不暴露坐标的 HMAC key，forecast/climate 独立按每 14 日商业调用块加权限流，并保留 Open-Meteo、CC BY 4.0 许可链接和 CMIP6 署名。验收：forecast、climate normal、no coverage、outside window、缓存、加权限流、超时、错误安全和响应校验测试通过。（2026-08-25）
+- [x] **T205 路线矩阵适配器**：已实现 Google Routes Compute Route Matrix 的步行、驾车和公共交通能力检测、按元素上限确定性拆批及完整矩阵归一化；同一调用只对完全相同坐标做请求内去重，结果不会跨请求缓存。去重后的完整元素成本在任何网络调用前通过一次 Redis 原子加权 token bucket 预留，所有 tile 共用总 deadline；无路线与单元失败分别返回 `no_route`/`unavailable`，步行结果携带安全提示。验收：超限拆批、请求内去重、无部分外呼准入、逐元素计量、无路线/降级、总超时及安全错误测试通过。（2026-08-25）
+- [x] **T206 Place 与 Source 模型**：已实现标准 `Place`、可长期保存的 opaque provider reference、带存储许可声明/新鲜度/署名/完整性元数据的 `Source` 和逐事实 citation；坐标使用 PostGIS `geography(Point,4326)` 与 GiST 索引，数据库约束阻止经纬度与 geography 分叉。附近查询用 `ST_DWithin`，并要求 name/location 来源允许持久化、已获取且未过期。`0003_place_source_models` 可逆迁移不授予任何供应商内容持久化权。验收：模型约束与 SQLite 迁移往返/metadata 漂移已通过；真实 PostGIS 附近、未来/过期/reference-only 来源和 bulk-update 一致性测试已实现，由配置一次性 PostgreSQL 库的 Required Backend CI 执行。（2026-08-25）
+- [x] **T207 时间与开放冲突验证器**：已实现纯领域、确定性的日期/时区、重叠、跨日、营业时段、活动缓冲和交通衔接校验；未知、过期、明确关闭和无效营业时间使用不同结构化问题，跨夜/跨周营业时段及 DST gap/fold 均按 IANA 时区解析。验收：边界日期、夏令时、开放边界、跨日、重叠及缓冲测试通过。（2026-08-25）
+- [x] **T208 路线优化器 v1**：已实现最多 10 个日内停靠点的约束优先最便宜插入与有界 swap/2-opt 局部搜索；使用有向旅行时间，锁定开始时间和预约窗口是不可破坏的硬约束，缺失弧或不可达时间窗返回结构化不可行结果。验收：输入顺序无关的确定输出、定向矩阵、锁定/预约、返回段及不可行测试通过。（2026-08-25）
+- [x] **T209 预算引擎 v1**：已实现固定、每次、每人、每晚和每人每晚计价，六类费用、上下界、应急缓冲及定向汇率快照；所有金额使用有界整数最小单位，汇率使用 `Decimal` 并在项目级换算后 `ROUND_HALF_UP`。缺失/过期汇率和溢出返回稳定的不完整结果，预算状态明确区分 within/at-risk/over。验收：人数、晚数、币种指数、取整、区间、缓冲、溢出和确定性测试通过。（2026-08-25）
 
 ### M3：异步 Agent 规划
 

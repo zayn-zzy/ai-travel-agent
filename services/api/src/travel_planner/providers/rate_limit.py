@@ -10,6 +10,7 @@ _TOKEN_BUCKET_SCRIPT = """
 local rate = tonumber(ARGV[1])
 local window = tonumber(ARGV[2])
 local capacity = tonumber(ARGV[3])
+local cost = tonumber(ARGV[4]) or 1
 local current_time = redis.call('TIME')
 local now = tonumber(current_time[1]) + tonumber(current_time[2]) / 1000000
 local state = redis.call('HMGET', KEYS[1], 'tokens', 'updated_at')
@@ -27,11 +28,11 @@ end
 
 local allowed = 0
 local retry_after = 0
-if tokens >= 1 then
-    tokens = tokens - 1
+if tokens >= cost then
+    tokens = tokens - cost
     allowed = 1
 else
-    retry_after = math.ceil((1 - tokens) * (window / rate))
+    retry_after = math.ceil((cost - tokens) * (window / rate))
     if retry_after < 1 then
         retry_after = 1
     end
@@ -50,6 +51,9 @@ class RateLimitBucket(str, Enum):
     PLACES_AUTOCOMPLETE = "provider:places:autocomplete:rate:v1"
     PLACES_SEARCH = "provider:places:search:rate:v1"
     PLACES_DETAILS = "provider:places:details:rate:v1"
+    WEATHER_FORECAST = "provider:weather:forecast:rate:v1"
+    WEATHER_CLIMATE = "provider:weather:climate:rate:v1"
+    ROUTING_MATRIX = "provider:routing:matrix:rate:v1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,6 +82,14 @@ class ProviderRateLimiter(Protocol):
 
     async def acquire(self) -> RateLimitDecision:
         """Atomically consume one token or return a bounded retry delay."""
+        ...
+
+
+class WeightedProviderRateLimiter(Protocol):
+    """Admission boundary for APIs metered by request elements."""
+
+    async def acquire(self, *, cost: int) -> RateLimitDecision:
+        """Atomically consume a bounded number of tokens."""
         ...
 
 
@@ -124,7 +136,9 @@ class RedisTokenBucketRateLimiter:
         self._burst_capacity = burst_capacity
         self._bucket = bucket
 
-    async def acquire(self) -> RateLimitDecision:
+    async def acquire(self, *, cost: int = 1) -> RateLimitDecision:
+        if isinstance(cost, bool) or not 1 <= cost <= self._burst_capacity:
+            raise ValueError("provider rate-limit cost must fit within burst capacity")
         raw_decision = await self._client.eval(
             _TOKEN_BUCKET_SCRIPT,
             1,
@@ -132,6 +146,7 @@ class RedisTokenBucketRateLimiter:
             self._requests_per_window,
             self._window_seconds,
             self._burst_capacity,
+            cost,
         )
         if not isinstance(raw_decision, (list, tuple)) or len(raw_decision) != 2:
             raise RuntimeError("Redis returned an invalid rate-limit decision")
@@ -164,4 +179,5 @@ __all__ = [
     "RateLimitDecision",
     "RedisScriptClient",
     "RedisTokenBucketRateLimiter",
+    "WeightedProviderRateLimiter",
 ]

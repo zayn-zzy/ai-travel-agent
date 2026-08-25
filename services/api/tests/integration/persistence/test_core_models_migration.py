@@ -84,7 +84,15 @@ def test_core_travel_migration_matches_the_sqlite_schema_contract(tmp_path: Path
         with engine.connect() as connection:
             migration_context = MigrationContext.configure(
                 connection,
-                opts={"compare_type": True, "compare_server_default": True},
+                opts={
+                    "compare_type": True,
+                    "compare_server_default": True,
+                    # T206 adds a PostGIS-only coordinate consistency check;
+                    # the SQLite structural variant cannot compile ST_X/ST_Y.
+                    "include_object": lambda _object, name, _type, _reflected, _compare: (
+                        name != "ck_places_location_coordinates_match"
+                    ),
+                },
             )
             assert compare_metadata(migration_context, Base.metadata) == []
     finally:

@@ -102,7 +102,7 @@ Redis 是建议的基础设施补充，用于任务队列、短期缓存和限�
 
 ### 3.3 外部供应商适配层
 
-定义 `PlacesProvider`、`WeatherProvider`、`GeocodingProvider`、`RoutingProvider` 和 `CurrencyProvider` 协议。边界调用者只接触标准 DTO，领域实体不依赖 provider contract 或 adapter。供应商响应以有限期限缓存，并保存 provider、外部 ID、获取时间和许可要求。具体供应商在实现阶段按覆盖地区、成本、限额和许可选择。
+定义 `PlacesProvider`、`WeatherProvider`、`GeocodingProvider`、`RoutingProvider` 和 `CurrencyProvider` 协议。边界调用者只接触标准 DTO，领域实体不依赖 provider contract 或 adapter。外部事实携带 provider、外部 ID、获取时间和许可要求；是否缓存、缓存哪些字段以及保留多久由对应供应商许可决定，不能从 DTO 的 freshness 推导存储权。具体供应商在实现阶段按覆盖地区、成本、限额和许可选择。
 
 T201 将上述端口冻结在 `travel_planner.providers.contracts`：请求与结果是严格、不可变、
 `extra=forbid` 的 Pydantic DTO，协议只接收单一标准请求并异步返回标准结果。坐标统一为 WGS84，
@@ -157,6 +157,43 @@ OR 过滤；无 query 的分类搜索使用带圆形限制的 Nearby Search。�
 仅为 autocomplete/search/details 三个方法维护独立、代码固定的 token bucket。与 T202 相同，
 总 deadline、HTTP timeout、响应大小、连接池、错误映射和 telemetry 标签都有固定上界，且不记录
 query、session token、URL、key、响应 body 或供应商错误文本。
+
+T204 在 `travel_planner.providers.weather` 实现 Open-Meteo Commercial adapter。目的地当地今天起
+完整落在 16 天窗口内的请求使用 forecast；只要任一天超出该窗口，整个未来日期区间统一降级到
+CMIP6 日级气候估计，避免在同一结果中混淆预报和气候语义。现有 `climate_normal` 枚举仅是 T201
+兼容名称，产品文案必须写“远期气候估计”，不得宣称为正式 WMO 30 年常模。过去日期或超出
+2050-01-01 的请求本地返回无来源的 `outside_supported_window`；供应商明确无覆盖则返回带来源的
+`no_coverage`。
+
+适配器只访问带商业 API key 的 `customer-api.open-meteo.com` 固定端点；Climate 能力要求
+Professional/Enterprise plan。响应固定为摄氏度、毫米和 km/h，严格检查日期、并行数组、单位、时区
+和数值范围。Forecast 依据 WMO code 归一化，Climate 只根据雪、降水和云量生成粗粒度 condition，
+不伪造降水概率或自然语言摘要。CC BY 4.0 允许缓存归一化结果，但 UI 必须持续展示 Open-Meteo
+署名，Climate 还展示 CMIP6 署名。Redis HMAC key 不含明文坐标/时区，forecast、climate 与无覆盖
+使用独立 TTL；forecast/climate 也使用独立 token bucket。缓存故障 fail open，配额判定故障 fail
+closed，日志不包含坐标、API key、请求 URL、响应正文或供应商 reason。
+
+T205 在 `travel_planner.providers.routing` 实现 Google Routes Compute Route Matrix adapter。能力边界
+固定为步行、驾车、公共交通和 10×10/100 elements；调用前按完全相同坐标在 origin/destination 各轴
+做一次请求内去重，再按配置的单次 HTTP element 上限确定性拆批。去重后的总 element 数在任何网络
+调用前通过一次 Redis 加权 token bucket 原子预留，所有 tile 共享同一个 wall-clock deadline，最终按
+调用方 waypoint ID 展开为完整笛卡尔矩阵。无路线是 `no_route`，单元级供应商失败是
+`unavailable`，步行结果带中立安全提示。Google 距离和时长不做跨请求缓存；请求内去重映射在返回前
+丢弃，这就是 T205 的全部“缓存”语义。
+
+T206 的 `0003_place_source_models` 将应用拥有的标准 `Place`、opaque provider reference、`Source`
+和逐事实 citation 分表。PostgreSQL 坐标使用 `geography(Point,4326)` + GiST；数据库检查确保冗余
+latitude/longitude 与索引 geography 不会被 bulk/native update 改成不同位置。Source 明确声明
+`application_owned`、`licensed_persistent` 或 `reference_only` 存储策略；附近查询只接受前两类，且
+name/location citation 必须已获取、尚未过期。迁移或 citation 本身不授予供应商内容保存权：Google
+Places 详情仍不得写入长期 canonical 字段，允许长期保留的 place ID 进入独立 provider reference。
+
+T207–T209 是不执行 I/O 的供应商无关领域能力。时间验证器按 IANA 时区检查当地日期、DST gap/fold、
+重叠、跨日、开放/关闭/未知/过期营业时间、交通时间和前后缓冲；极端日期和 timedelta 采用安全边界，
+只返回结构化问题。日内优化器最多处理 10 个 stop，以约束优先的最便宜插入和有界 swap/2-opt
+生成确定结果，使用有向弧并把锁定开始、预约窗口、日终与返回段当作硬约束；不可行时不返回部分
+日程。预算引擎使用整数最小货币单位和定向 `Decimal` 汇率快照，展开固定/每次/每人/每晚/每人每晚
+计价，聚合六类区间并向上计算应急缓冲；缺失、过期或溢出时不把部分合计伪装成完整预算。
 
 ## 4. 建议目录结构
 
@@ -264,7 +301,10 @@ erDiagram
 | `PlanVersion` | `id`, `plan_id`, `version_no`, `based_on_version_id`, `trigger`, `summary`, `assumptions_json`, `validation_status`, `total_cost_minor` | 不可变快照；trigger 为 initial/feedback/manual |
 | `ItineraryDay` | `id`, `version_id`, `local_date`, `theme`, `start_place_id`, `notes`, `ordinal` | 每日容器 |
 | `ItineraryItem` | `id`, `day_id`, `place_id`, `kind`, `start_at`, `end_at`, `duration_minutes`, `transport_mode`, `travel_minutes`, `sequence`, `locked`, `status`, `notes` | 活动、餐饮、交通、休息等；时间为带时区时间戳 |
-| `Place` | `id`, `canonical_name`, `address`, `location`, `timezone`, `categories`, `provider_refs_json`, `opening_hours_json`, `price_level`, `last_verified_at` | 标准地点；`location` 使用 PostGIS geography(Point) |
+| `Place` | `id`, `canonical_name`, `address`, `latitude`, `longitude`, `location`, `timezone`, `categories_json`, `last_verified_at` | 应用标准地点；`location` 使用 PostGIS geography(Point)，provider reference 与外部事实来源分表且受许可策略约束 |
+| `PlaceProviderReference` | `id`, `place_id`, `provider_id`, `external_id`, `first_seen_at`, `last_verified_at` | 可长期保存的 opaque 外部标识；`provider_id + external_id` 唯一 |
+| `Source` | `id`, `provider_id`, `storage_policy`, `source_url`, `retrieved_at`, `expires_at`, `attributions_json`, `snapshot_hash` | 外部/自有事实的许可声明、新鲜度、署名与完整性元数据；不保存 raw payload |
+| `PlaceSourceCitation` | `id`, `place_id`, `source_id`, `fact_kind` | 将一个标准地点事实组绑定到一个来源；读取边界同时执行 storage policy 和 freshness 检查 |
 | `CostItem` | `id`, `version_id`, `day_id`, `itinerary_item_id`, `category`, `amount_minor`, `currency`, `confidence`, `pricing_basis`, `source_id` | 逐项预算及估价依据 |
 | `Feedback` | `id`, `plan_id`, `base_version_id`, `user_id`, `message`, `structured_changes_json`, `status` | 原始反馈和解析后的变更意图 |
 | `SourceCitation` | `id`, `version_id`, `entity_type`, `entity_id`, `provider`, `source_url`, `retrieved_at`, `expires_at`, `snapshot_hash` | 将事实绑定到来源 |
@@ -414,12 +454,22 @@ flowchart TD
 5. 小规模可使用启发式插入/局部搜索；复杂场景后续引入 OR-Tools。
 6. 保留交通与排队缓冲，并展示路线估算时间而非保证时间。
 
+T208 v1 对每个日内请求限制 10 个停靠点；预约按截止窗口优先，锁定项按固定开始排序，随后做确定性
+插入。部分构造允许后续节点桥接缺失的直达终点弧，完整结果仍必须具备全部有向弧并在日终前返回。
+目标按总旅行秒数、等待秒数和稳定 item ID 依次比较，最多执行 12 轮局部改进，因此相同事实输入
+得到相同输出，但不宣称全局最优。
+
 ### 8.2 预算估算
 
 - 类别：住宿、城际交通、本地交通、门票、餐饮、购物/其他、应急缓冲。
 - 每项记录 `pricing_basis`（每人/每晚/每次/固定）、数量、来源、置信度与抓取时间。
 - 汇率按获取时点保存快照；计算统一在选定展示币种中完成。
 - 提供基准、保守区间与缺失项警告；超预算时优先调整低权重偏好，不破坏硬约束。
+
+T209 v1 的计算顺序固定为：按计价 basis 扩展数量，在费用项级用币种指数与定向汇率换算并
+`ROUND_HALF_UP`，按类别/小计聚合，对上下界分别向上计算 basis-point 缓冲，最后比较预算。
+`upper <= budget` 为 within，`lower > budget` 为 over，其余为 at-risk。任一必要币种定义、有效汇率
+或有界整数运算缺失时，返回结构化 issue 且 `status/total` 为空。
 
 ## 9. 安全、合规与可靠性
 

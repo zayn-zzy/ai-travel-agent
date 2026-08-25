@@ -23,7 +23,7 @@ AI Travel Planner 需要确定项目根目录、首发地区和语言、认证�
 | 云环境 | AWS `ap-northeast-1`（东京） | Web、API、Worker、PostgreSQL、Redis 均以东京为主区域 |
 | 地点/地理编码 | Google Places API (New) + Geocoding API | 使用字段掩码和 session token 控制成本 |
 | 路线 | Google Routes API | MVP 使用 Compute Routes/Route Matrix Essentials；应用侧优化访问顺序 |
-| 天气 | Google Weather API | 同一账户与坐标体系；仅承诺最多 10 天预报能力 |
+| 天气 | Open-Meteo Commercial Professional | 日本可用；16 天预报，远期使用明确标注的 CMIP6 气候估计 |
 | 地图展示 | Google Maps JavaScript API | 与 Google Places 内容同图展示并保留规定署名 |
 
 ## 3. 决策详情
@@ -154,7 +154,12 @@ T203 为 T207 的开放时间验证固定请求 `regularOpeningHours`，并同�
 - 用户或团队自行编写的备注、排序、预算和 itinerary 是自有派生数据，但不能复制 Google 评论正文形成数据集。
 - 使用用户定位前取得同意，并允许撤回；隐私政策引用 Google Privacy Policy。
 
-这意味着架构文档中的 `Place` 表只能把 provider ID、自有字段和短期 provider snapshot 分离。正式实现前需新增对应 schema ADR/migration 约束。
+T206 据此把 `Place`、可长期保存的 opaque provider reference、`Source` 与逐事实 citation 分表。
+`Source.storage_policy` 必须声明为 `application_owned`、`licensed_persistent` 或 `reference_only`；
+canonical 附近查询只读取前两类且 name/location 来源必须当前有效。这个声明不是自动许可：Google
+Places 的名称、地址、分类、评分和开放时间不得因存在 citation 就进入长期 canonical 字段；当前
+只把允许长期保存的 place ID 放入 provider reference。若未来合同取得持久化权，需以新的 ADR、
+明确 policy 和清理/留存流程启用，不能静默改变写入边界。
 
 #### 替代方案
 
@@ -181,33 +186,48 @@ T203 为 T207 的开放时间验证固定请求 `regularOpeningHours`，并同�
 | Compute Route Matrix Pro | 5,000 elements | `$10.00` |
 | Route Optimization Single Vehicle | 5,000 submissions | `$10.00` |
 
-Matrix 按 `origins × destinations` 的 element 数计费。MVP 每日最多 10 个候选点进入矩阵，并在生成前计算 element 预算。Routes 的 QPM、waypoint、origin/destination 和单请求 element 上限依具体能力与项目 quota；部署时以 Cloud Console 实际值为准，并设置日配额。
+Matrix 按 `origins × destinations` 的 element 数计费。MVP 每日最多 10 个候选点进入矩阵，并在生成前计算 element 预算。T205 对请求内重复坐标去重后，在任何付费外呼前一次性原子预留完整 element 成本；拆批只解决单次 HTTP 上限，不分批做配额决策。Routes 的 QPM、waypoint、origin/destination 和单请求 element 上限依具体能力与项目 quota；部署时以 Cloud Console 实际值为准，并设置日配额。
 
 #### 许可与替代方案
 
-路线内容遵循 Google Maps Platform Terms、署名和缓存限制，前端在 Google Map 上展示。不得把路线响应积累为自有导航数据集。
+路线内容遵循 Google Maps Platform Terms、署名和缓存限制，前端在 Google Map 上展示。不得把路线响应积累为自有导航数据集。T205 不保存跨请求的距离/时长结果；“缓存”仅表示一次方法调用内对完全相同坐标去重并在返回前丢弃映射。
 
 替代顺序为 HERE Routing、Mapbox Directions、开源 OSRM/Valhalla。OSRM/Valhalla 软件开源，但底层 OSM 数据受 ODbL 约束，且公共 demo server 不能作为生产 SLA。若日本公共交通是硬需求而 Google Routes 验收不足，应专项评估日本交通数据供应商，而不是用 LLM 猜测班次。
 
 官方依据：[Routes usage and billing](https://developers.google.com/maps/documentation/routes/usage-and-billing)、[Routes policies](https://developers.google.com/maps/documentation/routes/policies)、[Google Maps pricing list](https://developers.google.com/maps/billing-and-pricing/pricing)。
 
-### 3.7 天气：Google Weather API
+### 3.7 天气：Open-Meteo Commercial Professional
 
-采用 Google Weather API 查询当前、小时和每日预报。产品必须清晰标注：官方 API 最多提供未来 10 天的每日预报和未来 240 小时的小时预报；超出窗口时不展示为“天气预报”。远期旅行在 MVP 只显示“临近出发再查看”的提示，不用 LLM 生成天气。
+2026-08-25 复审发现 Google Weather API 官方覆盖明确排除日本，与首发市场冲突，因此按 ADR 的
+替代条件改用 Open-Meteo Commercial。所有生产调用使用固定的
+`customer-api.open-meteo.com` 与 secret-manager API key；免费 endpoint 仅可用于非商业评估，
+不得作为本产品生产后端。
 
-#### 公开价格与配额
+Forecast API 最多提供未来 16 天。只有整段请求均落在目的地当地今天起的该窗口内才标记为
+`forecast`；任一天超出则整段降级，避免混合结果。远期路径使用 `/v1/climate` 的偏差修正 CMIP6
+日级数据并固定一个具备所需变量的模型以保持 v1 契约确定。该数据是气候投影估计，不是天气预报，
+也不是 WMO 1991–2020 三十年气候常模；`climate_normal` 只是现有中立 DTO 的兼容枚举，UI 必须
+显示“远期气候估计”。过去日期和 2050-01-01 之后的日期明确 unavailable，不由 LLM 补写。
 
-- Weather Usage 每月前 10,000 次免费；最低用量档为 `$0.15/1,000 requests`。
-- 默认速率上限为 6,000 QPM；不提供 bulk data。
-- 需要有效 billing account；超出覆盖范围返回 404。
+#### 价格、配额与许可
 
-#### 许可与替代方案
+- Standard 为 1M calls/month，但不包含 Historical、Climate、Ensemble 或 Satellite API；T204 的
+  远期降级因此要求 Professional（5M calls/month）或 Enterprise。
+- 商业计划为固定月调用预算、专用 endpoint 和 99.9% uptime target；应用仍以 Redis 独立限流和
+  合并城市/日期请求防止异常消耗。Open-Meteo 每个开始的 14 日数据块按一个 commercial API call
+  计量，因此 adapter 对最长 31 日窗口一次性扣除三个本地配额 token，而不是低估为一次调用。
+- API 数据为 CC BY 4.0。缓存、归一化和展示必须保留 Open-Meteo attribution 并说明发生转换；
+  同时提供 CC BY 4.0 许可链接；Climate 结果还必须署名 CMIP6。缓存只保存严格中立 DTO，不保存
+  raw payload。
 
-Weather API 同样受 Google Maps Platform 条款及缓存限制；UI 保留所需 attribution，响应只按允许期限缓存。
+Google Weather 保留为后续候选，但只有其日本覆盖发生变化且重新通过覆盖/许可验收后才可启用；
+第二替代为 OpenWeather，采用前重新核对所选产品的调用量、署名、缓存和再分发条款。
 
-首选替代是 Open-Meteo Commercial Standard：1M calls/month 的固定月调用预算、商业使用许可、专用 endpoint、99.9% uptime target；其数据为 CC BY 4.0，必须署名。免费 endpoint 仅用于非商业评估，限制为 600/min、5,000/hour、10,000/day、300,000/month且无 SLA，不能直接用于商业生产。第二替代为 OpenWeather，采用前必须重新核对所选产品的调用量、展示署名、缓存和再分发条款。
-
-官方依据：[Google Weather API](https://developers.google.com/maps/documentation/weather)、[Weather FAQ and quota](https://developers.google.com/maps/documentation/weather/faq)、[Google Maps pricing list](https://developers.google.com/maps/billing-and-pricing/pricing)、[Open-Meteo pricing and licence](https://open-meteo.com/en/pricing)。
+官方依据：[Open-Meteo Forecast API](https://open-meteo.com/en/docs)、
+[Climate API](https://open-meteo.com/en/docs/climate-api)、
+[commercial pricing](https://open-meteo.com/en/pricing)、
+[CC BY licence](https://open-meteo.com/en/licence)、
+[Google Weather coverage FAQ](https://developers.google.com/maps/documentation/weather/faq)。
 
 ## 4. 成本控制基线
 

@@ -840,7 +840,7 @@ def test_redis_token_bucket_parses_atomic_decisions_and_bounds_retry() -> None:
     assert "redis.call('HMGET'" in script
     assert "redis.call('HSET'" in script
     assert numkeys == 1
-    assert keys_and_args == ("provider:geocoding:rate:v1", 50, 60, 5)
+    assert keys_and_args == ("provider:geocoding:rate:v1", 50, 60, 5, 1)
 
 
 def test_rate_limit_decision_rejects_non_boolean_and_unbounded_retry() -> None:

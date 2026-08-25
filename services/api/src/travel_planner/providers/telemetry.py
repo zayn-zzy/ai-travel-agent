@@ -16,6 +16,9 @@ class ProviderOperation(str, Enum):
     AUTOCOMPLETE_PLACES = "autocomplete_places"
     SEARCH_PLACES = "search_places"
     GET_PLACE_DETAILS = "get_place_details"
+    GET_WEATHER_FORECAST = "get_weather_forecast"
+    GET_WEATHER_CLIMATE = "get_weather_climate"
+    COMPUTE_ROUTE_MATRIX = "compute_route_matrix"
 
 
 class ProviderCallOutcome(str, Enum):

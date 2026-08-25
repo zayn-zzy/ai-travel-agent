@@ -802,4 +802,4 @@ def test_each_places_operation_uses_an_independent_redis_bucket() -> None:
     assert decisions == (RateLimitDecision(allowed=True),) * 3
     assert tuple(call[2][0] for call in redis.calls) == tuple(bucket.value for bucket in buckets)
     assert all(call[1] == 1 for call in redis.calls)
-    assert all(call[2][1:] == (60, 60, 5) for call in redis.calls)
+    assert all(call[2][1:] == (60, 60, 5, 1) for call in redis.calls)

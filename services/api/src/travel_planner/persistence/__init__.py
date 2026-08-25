@@ -13,6 +13,14 @@ from travel_planner.persistence.models import (
     TripStatus,
     User,
 )
+from travel_planner.persistence.place_models import (
+    Place,
+    PlaceFactKind,
+    PlaceProviderReference,
+    PlaceSourceCitation,
+    Source,
+    SourceStoragePolicy,
+)
 
 __all__ = [
     "MAX_PARTY_SIZE",
@@ -20,6 +28,12 @@ __all__ = [
     "Base",
     "Database",
     "ParticipantAgeGroup",
+    "Place",
+    "PlaceFactKind",
+    "PlaceProviderReference",
+    "PlaceSourceCitation",
+    "Source",
+    "SourceStoragePolicy",
     "Trip",
     "TripPace",
     "TripParticipant",

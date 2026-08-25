@@ -1,14 +1,15 @@
 # AI Travel Planner API
 
-FastAPI service for the M1 AI Travel Planner requirement-management slice,
-the T201 external-provider contract boundary, and the T202/T203 geocoding and
-Places adapters. It contains real PostgreSQL/PostGIS and Redis probes, the T007
+FastAPI service for the M1 AI Travel Planner requirement-management slice and
+the complete T201–T209 M2 data/deterministic capability slice. It contains real PostgreSQL/PostGIS and Redis probes, the T007
 observability/error boundary, pooled SQLAlchemy transactions, reversible User/Trip migrations,
 Amazon Cognito access-token validation, owner-scoped Trip use cases, and strict
 provider-neutral DTOs and Protocol ports. Google destination geocoding and
-Places search/details are concrete adapters; queue execution, the remaining
-provider adapters, Plan models, and Agent behavior remain excluded until their
-dedicated milestones.
+Places search/details, Open-Meteo Commercial weather, and Google Routes
+matrices are concrete adapters. Canonical place/source persistence, schedule
+validation, small-day route optimization, and integer budget calculation are
+implemented; queue execution, a concrete currency adapter, Plan models, and
+Agent behavior remain excluded until their dedicated milestones.
 
 ## Requirements
 
@@ -138,6 +139,13 @@ a maximum inclusive 31-day span, non-negative integer-minor-unit budgets,
 uppercase three-letter currencies, at most 20 travelers, bounded text, valid
 lifecycle values, positive revisions, and aggregate-local uniqueness.
 
+Revision `0003_place_source_models` creates canonical places, opaque provider
+references, source freshness/attribution metadata, and per-fact citations.
+PostgreSQL uses `geography(Point,4326)` with an explicit GiST index; the local
+SQLite migration path uses a text variant so the full empty-database round trip
+remains deterministic. Nearby search is PostgreSQL/PostGIS-only and returns
+only places with a non-expired location citation.
+
 ## OpenAPI contract
 
 The committed `services/api/openapi.json` is exported offline from the
@@ -171,9 +179,40 @@ Provider-originated empty results retain result-level freshness metadata for
 negative caching; the locally rejected outside-forecast-window state has no
 fabricated source. `ProviderError` is reserved for technical failures and
 derives retryability centrally from its stable category. Contracts never carry
-raw responses or SDK objects. T201 itself performs no network calls; T202 is the
-first implementation of the timeout, cache, and quota boundaries that the
-remaining T203–T205 adapters must follow.
+raw responses or SDK objects. Concrete T202–T205 adapters all use fixed
+endpoints, bounded clients, supplier-private response schemas, sanitized
+errors, and quota admission; each adapter's cache policy follows its supplier's
+terms rather than a shared assumption that all results are cacheable.
+
+## Weather adapter
+
+`travel_planner.providers.weather` implements `WeatherProvider` against the paid
+Open-Meteo customer endpoint. The whole requested local-date window is classified
+before cache or network access: a window fully inside the configured 16-day horizon
+returns `forecast`; a future window extending beyond it uses `/v1/climate` and is
+labelled `climate_normal` for T201 compatibility; past dates and dates after
+2050-01-01 return source-free `outside_supported_window`. One result never mixes
+forecast and climate facts.
+
+The climate path requires an Open-Meteo Professional or Enterprise commercial
+plan. Its CMIP6 daily values are a long-range climate estimate, not a weather
+forecast and not an official WMO 30-year climatological normal. V1 fixes one
+bias-corrected climate model for deterministic response fields and derives only a
+coarse condition; it does not generate natural-language summaries or precipitation
+probabilities. UI consumers must preserve the Open-Meteo attribution, and climate
+views must additionally preserve CMIP6 attribution.
+
+Both paths use fixed HTTPS endpoints, exact unit/field requests, a total AnyIO
+deadline, HTTPX timeout, a 1 MiB response ceiling, strict parallel-array/date
+validation, sanitized `ProviderError` mapping, and independent Redis token buckets.
+CC BY 4.0 permits caching normalized results: cache keys are keyed SHA-256 digests
+that reveal neither coordinates nor timezone, entries contain only the neutral DTO,
+and forecast/climate/no-coverage results use separate bounded TTLs. Forecast and
+climate have separate weighted buckets; one token represents each started
+14-day Open-Meteo commercial-call block, so a 31-day request reserves three
+tokens atomically. Cache failure fails open to a rate-limited request; limiter failure fails closed. Configure the
+server-side credential and policy through the `TRAVEL_PLANNER_OPEN_METEO_API_KEY`
+and `TRAVEL_PLANNER_WEATHER_*` variables documented in `.env.example`.
 
 ## Geocoding adapter
 
@@ -266,6 +305,53 @@ search, and details. Runtime policy is configured with
 `TRAVEL_PLANNER_PLACES_RATE_LIMIT_BURST`, and
 `TRAVEL_PLANNER_PLACES_REDIS_TIMEOUT_SECONDS`.
 
+## Routing matrix adapter
+
+`travel_planner.providers.routing` implements the neutral `RoutingProvider`
+with Google Routes `computeRouteMatrix`. Capability discovery exposes walking,
+driving, and transit with the contract's 10-by-10/100-element bound. Larger
+configured HTTP batches are deterministically tiled. Before any supplier call,
+the deduplicated matrix's complete `origins × destinations` cost is reserved in
+one atomic Redis token-bucket operation; all tiles then share one wall-clock
+deadline and reconstruct a complete caller-ordered matrix.
+
+The adapter does not keep a route cache. It only collapses exact duplicate
+coordinates within one method call, expands the normalized cells back to every
+caller waypoint pair, and discards that map before returning. This is the
+entire T205 meaning of “cache” and avoids cross-request retention of Google
+distance or duration content. Per-cell route absence is `no_route`; supplier
+cell failure is `unavailable`; request/HTTP failures remain sanitized
+`ProviderError` values. Walking matrices carry a provider-neutral caution for
+the UI. Policy is configured by `TRAVEL_PLANNER_ROUTING_*`; the Google key is
+the existing server-side `TRAVEL_PLANNER_GOOGLE_MAPS_API_KEY`.
+
+## Canonical places and deterministic planning services
+
+`travel_planner.persistence.place_models` separates an application-owned
+canonical `Place` from opaque provider references and source/citation records.
+Each source asserts `application_owned`, `licensed_persistent`, or
+`reference_only`; nearby reads accept only the first two and require current
+name and location citations whose retrieval time is not in the future.
+The schema is not permission to persist supplier content: ingestion must still
+apply the source licence, and Google Places details remain request-scoped under
+the T203 policy. `find_nearby_places` uses indexed `ST_DWithin`, spheroidal
+distance ordering, a stable UUID tie-break, and a fresh location citation.
+
+The remaining M2 services are pure, provider-neutral domain functions:
+
+- `domains.plans.validation.validate_schedule` checks IANA timezone/date
+  consistency, overlap, cross-day use, DST wall times, opening-hour freshness,
+  closed/unknown states, travel time, and both activity buffers.
+- `domains.routing.optimize_day_route` handles at most ten stops with
+  constraint-priority cheapest insertion and bounded swap/2-opt improvement;
+  locked starts, appointment windows, directed arcs, and the final return leg
+  are hard constraints with structured infeasibility.
+- `domains.budgeting.calculate_budget` expands fixed/per-occurrence/per-person/
+  per-night/per-person-night ranges, applies directed `Decimal` FX snapshots,
+  aggregates six categories, rounds integer minor units deterministically, and
+  reports missing, stale, or overflowing inputs without presenting a partial
+  total as complete.
+
 ## Observability contract
 
 Every HTTP response includes `X-Request-ID`, `X-Trace-ID`, and a W3C
@@ -320,13 +406,16 @@ administrative disposable test database.
 
 - `api/`: HTTP routers, FastAPI dependencies, and Pydantic API schemas.
 - `core/`: environment-backed configuration and future cross-cutting policy.
-- `domains/trips/`: owner-scoped repositories and deterministic Trip use cases.
+- `domains/trips/`: owner-scoped repositories and deterministic Trip use cases;
+  `domains/places/`, `domains/plans/`, `domains/routing/`, and
+  `domains/budgeting/` contain the M2 catalog queries and pure validators/
+  calculators.
 - `providers/contracts/`: provider-neutral DTOs, errors, and structural ports;
-  `providers/geocoding/` contains the concrete Google adapter plus narrow Redis
-  cache/rate-limit boundaries. Provider DTOs and adapter imports stay out of
-  domains.
-- `persistence/`: declarative User/Trip mappings, pooled engine/session factory,
-  and the request transaction boundary.
+  `providers/geocoding/`, `providers/places/`, `providers/weather/`, and
+  `providers/routing/` contain concrete adapters plus narrow cache/rate-limit
+  boundaries. Provider DTOs and adapter imports stay out of domains.
+- `persistence/`: declarative User/Trip/Place/Source mappings, pooled
+  engine/session factory, and the request transaction boundary.
 - `jobs/` and `agents/`: asynchronous planning and Agent orchestration added in
   their dedicated milestones.
 - `observability/`: JSON logging, W3C propagation, app-scoped metrics, HTTP
