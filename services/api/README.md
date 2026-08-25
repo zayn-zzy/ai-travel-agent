@@ -1,13 +1,14 @@
 # AI Travel Planner API
 
 FastAPI service for the M1 AI Travel Planner requirement-management slice,
-the T201 external-provider contract boundary, and the T202 geocoding adapter. It
-contains real PostgreSQL/PostGIS and Redis probes, the T007 observability/error
-boundary, pooled SQLAlchemy transactions, reversible User/Trip migrations,
+the T201 external-provider contract boundary, and the T202/T203 geocoding and
+Places adapters. It contains real PostgreSQL/PostGIS and Redis probes, the T007
+observability/error boundary, pooled SQLAlchemy transactions, reversible User/Trip migrations,
 Amazon Cognito access-token validation, owner-scoped Trip use cases, and strict
-provider-neutral DTOs and Protocol ports. Google destination geocoding is the
-first concrete adapter; queue execution, the remaining provider adapters, Plan
-models, and Agent behavior remain excluded until their dedicated milestones.
+provider-neutral DTOs and Protocol ports. Google destination geocoding and
+Places search/details are concrete adapters; queue execution, the remaining
+provider adapters, Plan models, and Agent behavior remain excluded until their
+dedicated milestones.
 
 ## Requirements
 
@@ -233,6 +234,37 @@ restrictions. Unit tests use injected HTTP/cache/rate-limit doubles and make no
 Google or Redis network calls; they cover successful normalization, no result,
 ambiguity, timeout, cache policy, atomic admission, failure mapping, and secret
 non-disclosure.
+
+## Places adapter
+
+`travel_planner.providers.places` implements autocomplete, text search,
+category-only nearby search, and details through Google Places API (New).
+Requests use code-owned HTTPS endpoints and exact FieldMasks; the API key is
+sent only in `X-Goog-Api-Key`. Autocomplete forwards the caller's UUID session,
+while its result remains capped by Google's five-prediction response. Text
+search with multiple neutral categories performs one supplier request and a
+local OR filter. Category-only requests use Nearby Search with a required
+circle and a bounded set of Table A types.
+
+Results preserve provider relevance order while removing duplicate place IDs.
+Every place carries Google Maps and third-party attributions, a source URL when
+provided, and finite UTC freshness. Unknown opening hours are `None`, known
+closed hours are an empty tuple, and 24-hour operation is normalized into seven
+standard weekly periods. Full details intentionally request operational fields
+needed by planning and therefore currently trigger the Place Details Enterprise
+SKU.
+
+Places content and negative results are not stored in Redis. The freshness
+timestamps tell consumers when to refetch; they do not grant cache rights.
+Redis is used only for three independent token buckets for autocomplete,
+search, and details. Runtime policy is configured with
+`TRAVEL_PLANNER_PLACES_TIMEOUT_SECONDS`,
+`TRAVEL_PLANNER_PLACES_FRESHNESS_SECONDS`,
+`TRAVEL_PLANNER_PLACES_NEGATIVE_FRESHNESS_SECONDS`,
+`TRAVEL_PLANNER_PLACES_RATE_LIMIT_REQUESTS`,
+`TRAVEL_PLANNER_PLACES_RATE_LIMIT_WINDOW_SECONDS`,
+`TRAVEL_PLANNER_PLACES_RATE_LIMIT_BURST`, and
+`TRAVEL_PLANNER_PLACES_REDIS_TIMEOUT_SECONDS`.
 
 ## Observability contract
 

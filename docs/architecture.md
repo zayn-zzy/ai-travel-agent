@@ -143,6 +143,21 @@ error message。Google Maps 能力共享 `google_maps` 外部 ID 命名空间，
 把同一个 place ID 误判为不同实体。未来调用该 adapter 的 API/worker 运行时必须在完整调用期间
 进入该资源工厂。
 
+T203 在 `travel_planner.providers.places` 实现 Google Places API (New) adapter。Autocomplete、
+Text Search、Nearby Search 和 Place Details 使用固定 HTTPS endpoint 与最小 FieldMask；API key
+只通过请求 header 发送。带 query 的搜索只调用一次 Text Search，并在归一化后按多个标准分类做
+OR 过滤；无 query 的分类搜索使用带圆形限制的 Nearby Search。所有结果按 opaque place ID
+稳定去重并保留供应商相关性顺序，未知类型映射为 `other`。每个地点事实携带同次调用的 UTC
+获取/过期时间、Google Maps 署名、第三方署名与可用的 Google Maps source URL。
+
+开放时间的中立语义固定为：`None` 表示供应商未知，空 tuple 表示明确没有开放时段，普通时段
+使用 Monday=0 的当地墙钟时间；供应商的 24×7 open-only 表示会展开为七个相邻的整日时段。
+完整详情 FieldMask 当前触发 Place Details Enterprise。Places 名称、地址、分类、评分、开放时间、
+署名和负结果不写入 Redis；DTO 的 `expires_at` 只指示重新获取时间，并不代表缓存许可。Redis
+仅为 autocomplete/search/details 三个方法维护独立、代码固定的 token bucket。与 T202 相同，
+总 deadline、HTTP timeout、响应大小、连接池、错误映射和 telemetry 标签都有固定上界，且不记录
+query、session token、URL、key、响应 body 或供应商错误文本。
+
 ## 4. 建议目录结构
 
 ```text

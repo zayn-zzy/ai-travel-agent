@@ -13,6 +13,9 @@ class ProviderOperation(str, Enum):
     """Code-owned provider operations permitted in metric labels."""
 
     GEOCODE = "geocode"
+    AUTOCOMPLETE_PLACES = "autocomplete_places"
+    SEARCH_PLACES = "search_places"
+    GET_PLACE_DETAILS = "get_place_details"
 
 
 class ProviderCallOutcome(str, Enum):

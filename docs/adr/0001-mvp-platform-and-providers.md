@@ -140,16 +140,17 @@ AWS 服务受 AWS Customer Agreement、Service Terms 和 Data Processing Addendu
 | Nearby Search Pro | 5,000 | `$32.00` |
 | Text Search Pro | 5,000 | `$32.00` |
 | Place Details Pro | 5,000 | `$17.00` |
+| Place Details Enterprise | 1,000 | `$20.00` |
 
 实际 SKU 由所请求字段的最高级别决定。Places API (New) 按 method、project 管理每分钟配额；具体默认数值和可提升额度必须在项目 Cloud Console 中读取。部署时设置更低的日配额和 billing alerts，避免意外费用。
 
-一个保守的 1,000 次行程/月示例，若每次使用 6 次 Text/Nearby Search Pro 和 12 次 Place Details Pro，则扣除上述月免费用量后约为 `$32 + $119 = $151/月`；这只估算这两个 SKU，不含地图、地理编码、路线、税和失败后的重复调用。通过候选集上限、FieldMask 和允许范围内的请求合并控制成本。
+T203 为 T207 的开放时间验证固定请求 `regularOpeningHours`，并同时归一化价格、评分、电话和网站；该详情 FieldMask 触发 Place Details Enterprise。一个保守的 1,000 次行程/月示例，若每次使用 6 次 Text/Nearby Search Pro 和 12 次 Place Details Enterprise，则扣除上述月免费用量后约为 `$32 + $220 = $252/月`；这只估算这两个 SKU，不含地图、地理编码、路线、税和失败后的重复调用。通过候选集上限、FieldMask 和允许范围内的请求合并控制成本。
 
 #### 许可约束（架构硬约束）
 
 - Google Places 内容必须按政策显示 Google 及第三方署名；在地图上展示 Places 结果时使用 Google Map。
 - 不预抓取、批量下载、建立竞争性地点数据库或将 Google 内容与其他地图混用。
-- `place_id` 可长期保存；其他 Google Places 内容不得被当作永久自有事实。仅按当时有效条款临时缓存，并保存 `retrieved_at`/`expires_at`。
+- `place_id` 可长期保存；其他 Google Places 内容不得被当作永久自有事实。T203 不缓存名称、地址、分类、评分、开放时间、署名或负结果；`retrieved_at`/`expires_at` 只表达调用方的新鲜度边界，不授予存储权利。
 - 用户或团队自行编写的备注、排序、预算和 itinerary 是自有派生数据，但不能复制 Google 评论正文形成数据集。
 - 使用用户定位前取得同意，并允许撤回；隐私政策引用 Google Privacy Policy。
 

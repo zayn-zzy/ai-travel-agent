@@ -4,14 +4,15 @@ AI Travel Planner is a Web platform for building sourced, route-aware and
 budget-aware travel itineraries, then revising them from user feedback.
 
 The repository has completed the M1 requirement-management slice, the T201
-external-data contract boundary, and the T202 geocoding adapter. A user can
+external-data contract boundary, and the T202/T203 geocoding and Places
+adapters. A user can
 authenticate through Amazon Cognito, enter and confirm a structured travel
 request, and create, list, inspect, revise, or archive only their own Trips.
 The slice runs on a pooled SQLAlchemy transaction boundary with reversible
 Alembic migrations and a generated OpenAPI TypeScript client. Provider-neutral
-Places, Weather, Geocoding, Routing, and Currency DTOs and ports are available,
-and Google destination geocoding now runs behind that neutral boundary with
-bounded HTTP, Redis cache, and distributed rate-limit policies. The remaining
+Places, Weather, Geocoding, Routing, and Currency DTOs and ports are available.
+Google destination geocoding and Places search/details run behind that neutral
+boundary with bounded HTTP and distributed rate-limit policies. The remaining
 provider adapters, planning jobs, itinerary models, and Agent behavior remain
 outside this milestone.
 
@@ -94,6 +95,9 @@ Completed:
   explicit matched/no-result/ambiguous outcomes, privacy-minimized Redis
   caching, an atomic shared token bucket, bounded timeouts, and sanitized
   provider errors.
+- T203: Google Places API (New) autocomplete, text/category search, and details
+  normalization with stable deduplication, per-fact freshness/attribution, and
+  independent per-method distributed rate limits.
 
 T002 includes:
 
@@ -107,7 +111,7 @@ T002 includes:
 
 Not yet available:
 
-- place search, weather, route, and currency provider adapters;
+- weather, route, and currency provider adapters;
 - planning jobs, itinerary/plan persistence, and SSE progress;
 - travel-planning Agent behavior.
 
@@ -115,9 +119,8 @@ T005 was accepted by running `make infra-up` and direct PostGIS/Redis checks on
 a GitHub-hosted Ubuntu runner. T006 was accepted with an active GitHub ruleset
 and a real failure-and-recovery exercise on pull request #1. T007 is covered by
 a deterministic HTTP → serialized carrier → worker child-span test. T101–T107
-form the completed M1 slice; T201 establishes the M2 provider boundary, T202
-implements destination geocoding, and T203 Place search adapter is the next
-planned task.
+form the completed M1 slice; T201 establishes the M2 provider boundary, and
+T202/T203 implement destination geocoding and place discovery.
 
 ## Requirements
 

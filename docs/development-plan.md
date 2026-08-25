@@ -47,7 +47,7 @@
 
 - [x] **T201 Provider 协议**：已定义严格、冻结且供应商无关的 Places、Weather、Geocoding、Routing、Currency Pydantic DTO 与异步结构化 Protocol；Places 覆盖 autocomplete 会话、文本/Nearby 搜索和显式详情结果，供应商调用及空结果统一携带 opaque reference、UTC 获取/过期时间和纯文本署名，预期的无结果/歧义/无路线/天气不可用使用显式状态，技术故障使用稳定错误分类及集中 retryability。验收：typed fake 覆盖五类协议，DTO 不变量测试和 AST 架构门禁阻止领域层导入 adapter、HTTP SDK 或供应商特有类型。（2026-08-24）
 - [x] **T202 地理编码适配器**：已实现 Google Geocoding API v3 目的地解析与严格响应归一化；去重后显式区分 matched、no_result 和 ambiguous，不默认选择歧义候选。共享 Redis 仅缓存 HMAC 键下唯一、非 partial match 的坐标/引用，不缓存无结果、原始响应、明文查询或格式化地址；缓存命中以 `coordinates_only`/`user_input` 显式降级。真实调用前使用 Redis 时钟、独立 burst 上限和原子 token bucket 限流。HTTP/总时限、响应大小、坐标 TTL 和配额均有配置上界，技术故障映射为不泄露 URL、密钥或 provider body 的 `ProviderError`。验收：成功、无结果、歧义、超时、缓存、限流及安全错误测试通过。（2026-08-24）
-- [ ] **T203 地点搜索适配器**：实现分类搜索、详情归一化、来源和新鲜度。验收：去重且每个外部事实可追踪。
+- [x] **T203 地点搜索适配器**：已实现 Google Places API (New) autocomplete、Text Search、分类 Nearby Search 和完整详情归一化；固定 HTTPS endpoint/FieldMask，API key 仅放 header，三种操作使用独立 Redis token bucket。候选按 opaque place ID 稳定去重并保留供应商顺序，query 加多分类采用一次 Text Search 后的标准分类 OR 过滤，未知类型归入 other。每个地点事实携带同次 UTC 新鲜度、Google Maps/第三方署名及可用 source URL；开放时间明确区分未知、已知关闭、常规跨夜和 24×7。遵守 Places 条款不缓存名称、地址、分类、评分、开放时间或负结果，完整详情字段的 Enterprise SKU 成本已写入 ADR。验收：搜索/详情、来源追踪、去重、营业时间、超时、限流、错误安全和三个独立配额桶测试通过。（2026-08-24）
 - [ ] **T204 天气适配器**：实现预报与远期气候降级策略。验收：明确区分 forecast/climate normal/unavailable。
 - [ ] **T205 路线矩阵适配器**：支持步行、公共交通/驾车的能力检测、批量和缓存。验收：超限拆批，失败返回可识别降级。
 - [ ] **T206 Place 与 Source 模型**：实现标准地点、provider references、citation 与空间索引。验收：迁移及附近查询测试通过。

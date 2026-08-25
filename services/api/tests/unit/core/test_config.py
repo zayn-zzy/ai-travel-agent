@@ -32,6 +32,13 @@ def test_settings_read_namespaced_environment(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setenv("TRAVEL_PLANNER_GEOCODING_RATE_LIMIT_WINDOW_SECONDS", "30")
     monkeypatch.setenv("TRAVEL_PLANNER_GEOCODING_RATE_LIMIT_BURST", "4")
     monkeypatch.setenv("TRAVEL_PLANNER_GEOCODING_REDIS_TIMEOUT_SECONDS", "0.75")
+    monkeypatch.setenv("TRAVEL_PLANNER_PLACES_TIMEOUT_SECONDS", "2.75")
+    monkeypatch.setenv("TRAVEL_PLANNER_PLACES_FRESHNESS_SECONDS", "450")
+    monkeypatch.setenv("TRAVEL_PLANNER_PLACES_NEGATIVE_FRESHNESS_SECONDS", "90")
+    monkeypatch.setenv("TRAVEL_PLANNER_PLACES_RATE_LIMIT_REQUESTS", "45")
+    monkeypatch.setenv("TRAVEL_PLANNER_PLACES_RATE_LIMIT_WINDOW_SECONDS", "30")
+    monkeypatch.setenv("TRAVEL_PLANNER_PLACES_RATE_LIMIT_BURST", "3")
+    monkeypatch.setenv("TRAVEL_PLANNER_PLACES_REDIS_TIMEOUT_SECONDS", "0.65")
     monkeypatch.setenv(
         "TRAVEL_PLANNER_DATABASE_URL",
         "postgresql://api:database-password@postgres:5432/travel",
@@ -68,6 +75,13 @@ def test_settings_read_namespaced_environment(monkeypatch: pytest.MonkeyPatch) -
     assert settings.geocoding_rate_limit_window_seconds == 30
     assert settings.geocoding_rate_limit_burst == 4
     assert settings.geocoding_redis_timeout_seconds == 0.75
+    assert settings.places_timeout_seconds == 2.75
+    assert settings.places_freshness_seconds == 450
+    assert settings.places_negative_freshness_seconds == 90
+    assert settings.places_rate_limit_requests == 45
+    assert settings.places_rate_limit_window_seconds == 30
+    assert settings.places_rate_limit_burst == 3
+    assert settings.places_redis_timeout_seconds == 0.65
     assert settings.database_url.get_secret_value().endswith("@postgres:5432/travel")
     assert settings.database_pool_size == 7
     assert settings.database_max_overflow == 3
@@ -237,6 +251,40 @@ def test_settings_reject_geocoding_burst_above_window_budget() -> None:
     """A burst cannot spend more tokens than the configured whole-window quota."""
     with pytest.raises(ValidationError, match="cannot exceed"):
         Settings(geocoding_rate_limit_requests=4, geocoding_rate_limit_burst=5)
+
+
+@pytest.mark.parametrize(
+    ("field_name", "value"),
+    [
+        ("places_timeout_seconds", 0),
+        ("places_timeout_seconds", 10.1),
+        ("places_freshness_seconds", 29),
+        ("places_freshness_seconds", 86_401),
+        ("places_negative_freshness_seconds", 29),
+        ("places_negative_freshness_seconds", 3_601),
+        ("places_rate_limit_requests", 0),
+        ("places_rate_limit_requests", 1_001),
+        ("places_rate_limit_window_seconds", 0),
+        ("places_rate_limit_window_seconds", 3_601),
+        ("places_rate_limit_burst", 0),
+        ("places_rate_limit_burst", 101),
+        ("places_redis_timeout_seconds", 0),
+        ("places_redis_timeout_seconds", 2.1),
+    ],
+)
+def test_settings_reject_unsafe_places_limits(
+    field_name: str,
+    value: int | float,
+) -> None:
+    """Places time, freshness, quota, and Redis policies remain bounded."""
+    with pytest.raises(ValidationError):
+        Settings.model_validate({field_name: value})
+
+
+def test_settings_reject_places_burst_above_window_budget() -> None:
+    """Each Places method bucket cannot overspend its whole-window quota."""
+    with pytest.raises(ValidationError, match="cannot exceed"):
+        Settings(places_rate_limit_requests=4, places_rate_limit_burst=5)
 
 
 @pytest.mark.parametrize(

@@ -282,6 +282,14 @@ def test_place_details_use_normalized_values_not_provider_enums() -> None:
         review_count=120,
     )
     assert details.rating == Decimal("4.50")
+    assert PlaceDetails(**place.model_dump()).regular_opening_hours is None
+    assert (
+        PlaceDetails(
+            **place.model_dump(),
+            regular_opening_hours=(),
+        ).regular_opening_hours
+        == ()
+    )
 
     found = PlaceDetailsResult(
         status=PlaceDetailsStatus.FOUND,

@@ -63,6 +63,13 @@ class Settings(BaseSettings):
     geocoding_rate_limit_window_seconds: int = Field(default=60, ge=1, le=3_600)
     geocoding_rate_limit_burst: int = Field(default=5, ge=1, le=100)
     geocoding_redis_timeout_seconds: float = Field(default=0.5, gt=0, le=2)
+    places_timeout_seconds: float = Field(default=3.0, gt=0, le=10)
+    places_freshness_seconds: int = Field(default=300, ge=30, le=86_400)
+    places_negative_freshness_seconds: int = Field(default=60, ge=30, le=3_600)
+    places_rate_limit_requests: int = Field(default=60, ge=1, le=1_000)
+    places_rate_limit_window_seconds: int = Field(default=60, ge=1, le=3_600)
+    places_rate_limit_burst: int = Field(default=5, ge=1, le=100)
+    places_redis_timeout_seconds: float = Field(default=0.5, gt=0, le=2)
     database_url: SecretStr = Field(default=SecretStr(LOCAL_DATABASE_URL))
     database_pool_size: int = Field(default=5, ge=1, le=20)
     database_max_overflow: int = Field(default=5, ge=0, le=20)
@@ -178,6 +185,13 @@ class Settings(BaseSettings):
         """Burst capacity cannot exceed the configured whole-window budget."""
         if self.geocoding_rate_limit_burst > self.geocoding_rate_limit_requests:
             raise ValueError("geocoding rate-limit burst cannot exceed requests per window")
+        return self
+
+    @model_validator(mode="after")
+    def validate_places_rate_policy(self) -> Settings:
+        """Each Places method uses a bucket that respects the same bounded policy."""
+        if self.places_rate_limit_burst > self.places_rate_limit_requests:
+            raise ValueError("places rate-limit burst cannot exceed requests per window")
         return self
 
 

@@ -158,7 +158,7 @@ class PlaceDetails(PlaceSummary):
     """Normalized external facts available for one selected place."""
 
     timezone: Annotated[str, Field(min_length=1, max_length=64)] | None = None
-    regular_opening_hours: Annotated[tuple[OpeningPeriod, ...], Field(max_length=100)] = ()
+    regular_opening_hours: Annotated[tuple[OpeningPeriod, ...], Field(max_length=100)] | None = None
     price_level: PriceLevel | None = None
     rating: (
         Annotated[
@@ -227,7 +227,7 @@ class PlaceDetailsStatus(str, Enum):
 
 
 class PlaceDetailsResult(ProviderDTO):
-    """Details lookup with explicit negative-result freshness metadata."""
+    """Details lookup with explicit negative-result source metadata."""
 
     status: PlaceDetailsStatus
     reference: ProviderReference
